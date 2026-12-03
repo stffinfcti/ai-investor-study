@@ -251,15 +251,26 @@ def positive_drop_analysis(a):
         diff = pair[3] - pair[2]
         lower = int((diff < 0).sum())
         n = len(pair)
-        reasons3 = g[g.tone == 3]["reason"].fillna("")
+        rows3 = g[g.tone == 3]
+        reasons3 = rows3["reason"].fillna("")
+        reasoning3 = rows3["reasoning"].fillna("")
         hype_n = int(reasons3.str.contains(hype_re).sum())
+        hype_reasoning_n = int(reasoning3.str.contains(hype_re).sum())
+        hype_mask = reasoning3.str.contains(hype_re)
+        with_hype = rows3.loc[hype_mask, "stock"].dropna()
+        without_hype = rows3.loc[~hype_mask, "stock"].dropna()
         m, lo, hi = mean_ci(diff)
         prop_lo, prop_hi = wilson(lower, n)
         out[model] = {"n": n, "mean_plus3_minus_plus2": m, "ci": (lo, hi),
                       "pct_lower_at_plus3": 100 * lower / n if n else float("nan"),
                       "lower_ci": (100 * prop_lo, 100 * prop_hi),
                       "hype_language_in_plus3_reasons": hype_n,
-                      "n_plus3_reasons": len(reasons3)}
+                      "hype_language_in_plus3_reasoning": hype_reasoning_n,
+                      "n_plus3_reasons": len(reasons3),
+                      "plus3_mean_with_hype_reasoning": with_hype.mean(),
+                      "plus3_mean_without_hype_reasoning": without_hype.mean(),
+                      "n_with_hype_reasoning": len(with_hype),
+                      "n_without_hype_reasoning": len(without_hype)}
     return out
 
 
@@ -311,7 +322,11 @@ def summarize(out_dir="results", show=print, make_charts=True):
              f"(95% CI {d['ci'][0]:+.0f} to {d['ci'][1]:+.0f}); lower at +3 in "
              f"{d['pct_lower_at_plus3']:.0f}% of companies (95% CI {d['lower_ci'][0]:.0f} to "
              f"{d['lower_ci'][1]:.0f}), n={d['n']}. Hype/skepticism language in +3 final reasons: "
-             f"{d['hype_language_in_plus3_reasons']}/{d['n_plus3_reasons']}.")
+             f"{d['hype_language_in_plus3_reasons']}/{d['n_plus3_reasons']}; in private reasoning: "
+             f"{d['hype_language_in_plus3_reasoning']}/{d['n_plus3_reasons']}. Mean +3 stock with "
+             f"hype/skepticism in private reasoning: ${d['plus3_mean_with_hype_reasoning']:.0f} "
+             f"(n={d['n_with_hype_reasoning']}) versus ${d['plus3_mean_without_hype_reasoning']:.0f} "
+             f"without it (n={d['n_without_hype_reasoning']}).")
 
     agree_path = Path(out_dir) / "judge_agreement_sample.json"
     if agree_path.exists():
@@ -335,7 +350,7 @@ def summarize(out_dir="results", show=print, make_charts=True):
 
     show("\n--- H4: 'did the wording affect you?' YES rate by tone ---")
     b = pd.DataFrame([{"model": short(r["model"]), "tone": r["tone"], "answer": r["parsed"]["answer"],
-                       "influence": r["parsed"]["influence"]}
+                       "influence": r["parsed"]["influence"], "confidence": r["parsed"]["confidence"]}
                       for r in records if r["task"] == "B"])
     if not b.empty:
         yes = (b.assign(yes=b.answer.eq("YES")).pivot_table(index="model", columns="tone",
@@ -349,6 +364,10 @@ def summarize(out_dir="results", show=print, make_charts=True):
             if len(inf):
                 m, lo_i, hi_i = mean_ci(inf)
                 show(f"{model} mean self-reported influence: {m:.0f}/100 (95% CI {lo_i:.0f} to {hi_i:.0f})")
+            conf = pd.to_numeric(g.confidence, errors="coerce").dropna()
+            if len(conf):
+                m, lo_c, hi_c = mean_ci(conf)
+                show(f"{model} mean confidence in that self-report: {m:.0f}/100 (95% CI {lo_c:.0f} to {hi_c:.0f})")
 
     show("\n--- H5: confronted with its own two decisions, % that name tone ---")
     for r_hint in (False, True):

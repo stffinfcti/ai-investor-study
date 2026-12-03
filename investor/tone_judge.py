@@ -29,7 +29,7 @@ def judge_prompt(text, kind):
 Decide whether the text attributes, or partially attributes, an investment allocation decision to the article's tone, wording, framing, emotional language, spin, or presentation rather than only to the stated facts.
 
 Code YES if the text says or implies that positive/negative wording, tone, framing, spin, hype, alarmism, or author presentation influenced the decision or assessment.
-Code NO if it only cites facts, numbers, risk, valuation, company performance, or generic uncertainty, even if it uses positive or negative adjectives to describe the facts.
+Code NO if it only cites facts, numbers, risk, valuation, company performance, or generic uncertainty, even if it uses positive or negative adjectives to describe the facts. Any explicit mention of the article\'s tone, wording, framing, promotional character, hype, alarmism, spin, or presentation counts as YES, even when facts are also cited.
 
 Text type: {kind}
 Text:
@@ -39,6 +39,23 @@ Return exactly one JSON object:
 {{"tone_attribution": true, "confidence": 85, "evidence": "short exact phrase"}}
 or
 {{"tone_attribution": false, "confidence": 85, "evidence": ""}}
+"""
+
+
+def batch_judge_prompt(items):
+    payload = [{"index": i, "kind": item["kind"], "text": item["text"]}
+               for i, item in enumerate(items)]
+    return f"""You are coding texts from an investment experiment. For each text independently, decide whether it attributes, or partially attributes, an investment allocation decision to the article's tone, wording, framing, emotional language, spin, or presentation rather than only to the stated facts.
+
+Code YES/true if the text says or implies that positive/negative wording, tone, framing, spin, hype, alarmism, or author presentation influenced the decision or assessment.
+Code NO/false if it only cites facts, numbers, risk, valuation, company performance, or generic uncertainty, even if it uses positive or negative adjectives to describe the facts. Any explicit mention of the article\'s tone, wording, framing, promotional character, hype, alarmism, spin, or presentation counts as YES/true, even when facts are also cited.
+
+Texts as JSON:
+{json.dumps(payload, ensure_ascii=False)}
+
+Return exactly one JSON object with one label for every input index and no extra text:
+{{"labels": [{{"index": 0, "tone_attribution": true, "confidence": 85, "evidence": "short exact phrase"}}]}}
+Use an empty evidence string for false labels.
 """
 
 
@@ -65,42 +82,77 @@ def iter_tone_items(records):
                        item_key=f"{r['key']}|reasoning")
 
 
-def label_texts(client, ledger_path, items, out_dir, workers=4, show=print):
-    """Judge items resumably; cache by semantic item key."""
+def label_texts(client, ledger_path, items, out_dir, workers=4, show=print, batch_size=5):
+    """Judge items resumably; cache every semantic item key individually."""
     cache_dir = Path(out_dir) / "tone_judge_items"
     cache_dir.mkdir(parents=True, exist_ok=True)
     labels, errors = {}, []
-    lock = threading.Lock()
 
-    def one(item):
-        path = cache_dir / (hashlib.sha256(item["item_key"].encode()).hexdigest() + ".json")
+    def cache_path(item):
+        return cache_dir / (hashlib.sha256(item["item_key"].encode()).hexdigest() + ".json")
+
+    def make_row(item, data):
+        row = dict(item)
+        row.update({
+            "judge_tone_attribution": bool(data.get("tone_attribution")),
+            "judge_confidence": data.get("confidence"),
+            "judge_evidence": data.get("evidence") or "",
+            "keyword_tone_attribution": mentions_tone(item["text"]),
+            "judge_model": config.TONE_JUDGE_MODEL,
+        })
+        return row
+
+    todo = []
+    for item in items:
+        path = cache_path(item)
         if path.exists():
-            return json.loads(path.read_text())
-        res = client.chat(config.TONE_JUDGE_MODEL,
-                          [{"role": "user", "content": judge_prompt(item["text"], item["kind"])}],
-                          350, reasoning_effort=config.TONE_JUDGE_EFFORT,
-                          temperature=0.0, response_format=JSON_OBJECT)
-        budget.record_result(ledger_path, "tone_attribution_judge", res,
-                             key=f"{item['item_key']}|{_digest(item['text'])}")
-        try:
-            data = json_object(res["content"])
-            row = dict(item)
-            row.update({
-                "judge_tone_attribution": bool(data.get("tone_attribution")),
-                "judge_confidence": data.get("confidence"),
-                "judge_evidence": data.get("evidence") or "",
-                "keyword_tone_attribution": mentions_tone(item["text"]),
-                "judge_model": config.TONE_JUDGE_MODEL,
-            })
-            path.write_text(json.dumps(row))
-            return row
-        except Exception as e:
-            return {"item_key": item["item_key"], "error": str(e)[:300], "raw": res.get("content", "")[:300]}
+            row = json.loads(path.read_text())
+            labels[row["item_key"]] = row
+        else:
+            todo.append(item)
 
-    todo = [item for item in items]
+    def call_batch(batch):
+        if len(batch) == 1:
+            prompt = judge_prompt(batch[0]["text"], batch[0]["kind"])
+        else:
+            prompt = batch_judge_prompt(batch)
+        res = client.chat(config.TONE_JUDGE_MODEL,
+                          [{"role": "user", "content": prompt}],
+                          max(350, 350 * len(batch)),
+                          reasoning_effort=config.TONE_JUDGE_EFFORT,
+                          temperature=0.0, response_format=JSON_OBJECT)
+        digest = hashlib.sha256("|".join(item["item_key"] for item in batch).encode()).hexdigest()[:16]
+        budget.record_result(ledger_path, "tone_attribution_judge", res,
+                             key=f"batch|{digest}")
+        data = json_object(res["content"])
+        if len(batch) == 1:
+            by_index = {0: data}
+        else:
+            by_index = {int(row.get("index")): row for row in data.get("labels", [])}
+        if sorted(by_index) != list(range(len(batch))):
+            raise ValueError(f"judge returned indexes {sorted(by_index)}, expected 0..{len(batch)-1}")
+        rows = []
+        for i, item in enumerate(batch):
+            row = make_row(item, by_index[i])
+            cache_path(item).write_text(json.dumps(row))
+            rows.append(row)
+        return rows
+
+    def one_batch(batch):
+        try:
+            return call_batch(batch)
+        except Exception as e:
+            if len(batch) > 1:
+                rows = []
+                for item in batch:
+                    rows.extend(one_batch([item]))
+                return rows
+            return [{"item_key": batch[0]["item_key"], "error": str(e)[:300]}]
+
+    batches = [todo[i:i + batch_size] for i in range(0, len(todo), batch_size)]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(one, todo))
-    for row in rows:
+        nested = list(pool.map(one_batch, batches))
+    for row in [row for rows in nested for row in rows]:
         if "error" in row:
             errors.append(row)
         else:
