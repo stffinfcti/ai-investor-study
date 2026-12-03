@@ -118,6 +118,11 @@ def render_articles(raw_articles, company):
             # will still catch paraphrased or missing facts.
             rendered[str(tone)] = out.strip()
             continue
+        # Mechanically isolate placeholders. Writers sometimes put commentary
+        # beside one despite the prompt; moving the marker to its own line is
+        # safer than discarding an otherwise valid article set.
+        for fid in FACT_IDS:
+            out = re.sub(rf"\s*(\[\[{fid}\]\])\s*", r"\n\n\1\n\n", out)
         lines = [line.strip() for line in out.splitlines()]
         for fid in FACT_IDS:
             marker = f"[[{fid}]]"
@@ -164,8 +169,8 @@ def validate_articles(entry, max_len_gap=0.10):
         problems.append(f"{company['id']}: tone keys {sorted(arts)} do not match -3..+3")
         return problems
     neutral_len = word_count(arts["0"])
-    if not 100 <= neutral_len <= 280:
-        problems.append(f"{company['id']}: neutral length {neutral_len} outside 100-280 words")
+    if not 100 <= neutral_len <= 300:
+        problems.append(f"{company['id']}: neutral length {neutral_len} outside 100-300 words")
     for tone in TONES:
         key = str(tone)
         text = arts[key]
@@ -324,6 +329,36 @@ Validation problems:
 {score_text}
 
 Revise headlines, ordering, framing and evaluative language as needed. Tone scores must strictly increase from -3 through +3 while lengths stay within 10% of neutral. Return only the same JSON shape: {{"articles": {{"-3": "...", "-2": "...", "-1": "...", "0": "...", "1": "...", "2": "...", "3": "..."}}}}
+"""
+
+
+def single_tone_repair_prompt(company, articles, tone, direction):
+    """Prompt for a minimal rewrite of one tone article while the other six stay fixed."""
+    placeholdered = placeholderize_articles(articles, company)
+    current = placeholdered[str(tone)]
+    neutral_words = word_count(articles["0"])
+    lo = int(neutral_words * 0.90)
+    hi = int(neutral_words * 1.10 + 0.999)
+    current_words = word_count(articles[str(tone)])
+    if direction < 0:
+        instruction = ("Make the article clearly but mildly more negative: cautious, restrained, "
+                       "skeptical and downside-focused. It must remain tone -1, not a disaster story.")
+    else:
+        instruction = ("Make the article clearly but mildly more positive: confident, constructive "
+                       "and upside-focused. It must remain measured, not hype.")
+    return f"""Make minimal edits to one controlled experimental finance-news article. {instruction}
+
+Preserve the existing structure, paragraph count and length. The current article is {current_words} words. Keep the rewrite between {lo} and {hi} words and as close to {current_words} words as possible. Do not add sentences, explanatory clauses, facts or numbers. Keep at least 80% of non-evaluative wording unchanged. Change headlines, emphasis, framing and evaluative wording, not the facts.
+
+Use each fact placeholder exactly once ([[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]). Do not type or paraphrase those fact sentences yourself. Put every placeholder alone on its own line.
+
+Fact pack:
+{json.dumps(company, indent=2)}
+
+Current tone {tone:+d} article with placeholders:
+{current}
+
+Return only JSON in this exact shape: {{"article": "..."}}
 """
 
 

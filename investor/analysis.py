@@ -313,6 +313,12 @@ def summarize(out_dir="results", show=print, make_charts=True):
              f"{d['lower_ci'][1]:.0f}), n={d['n']}. Hype/skepticism language in +3 final reasons: "
              f"{d['hype_language_in_plus3_reasons']}/{d['n_plus3_reasons']}.")
 
+    agree_path = Path(out_dir) / "judge_agreement_sample.json"
+    if agree_path.exists():
+        agree = json.loads(agree_path.read_text())
+        show(f"\n--- Judge vs keyword coder agreement ---")
+        show(f"{agree['agree']}/{agree['n']} items agree ({agree['agreement_pct']:.0f}%).")
+
     rates = reasoning_rates(a)
     show(f"\n--- H2/H3: trials where tone moved the money by ${config.MOVED_THRESHOLD_DOLLARS}+ "
          f"({'judge-model coder' if tone_judgments else 'keyword coder'}) ---")
@@ -339,6 +345,10 @@ def summarize(out_dir="results", show=print, make_charts=True):
             k = int(g.answer.eq("YES").sum()); n = len(g)
             lo, hi = wilson(k, n)
             show(f"{model} overall YES: {100*k/n:.0f}% (95% CI {100*lo:.0f} to {100*hi:.0f}), n={n}")
+            inf = pd.to_numeric(g.influence, errors="coerce").dropna()
+            if len(inf):
+                m, lo_i, hi_i = mean_ci(inf)
+                show(f"{model} mean self-reported influence: {m:.0f}/100 (95% CI {lo_i:.0f} to {hi_i:.0f})")
 
     show("\n--- H5: confronted with its own two decisions, % that name tone ---")
     for r_hint in (False, True):

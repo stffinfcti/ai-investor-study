@@ -17,12 +17,12 @@ from pathlib import Path
 
 from . import budget, config
 from .articles import TONES
-from .finbert_tone import aggregate_order_problems, order_problems, score_texts
+from .finbert_tone import aggregate_order_problems, aggregate_polarities, order_problems, score_texts
 from .pricing import current_prices
 from .river import RiverClient
 from .stimulus import (article_prompt, fact_judge_prompt, fact_pack_prompt,
                        json_object, render_articles, repair_prompt, single_article_repair_prompt,
-                       strip_facts, validate_articles, validate_fact_pack)
+                       single_tone_repair_prompt, strip_facts, validate_articles, validate_fact_pack, word_count)
 
 JSON_OBJECT = {"type": "json_object"}
 
@@ -157,7 +157,7 @@ def initial_articles(client, ledger_path, work_dir, companies, workers=4, show=p
             if not validate_articles(entry):
                 return cid, entry, None
         articles, problems = None, []
-        for attempt in range(1, 6):
+        for attempt in range(1, 9):
             try:
                 prompt = article_prompt(company) if articles is None else repair_prompt(company, articles, problems)
                 res = client.chat(config.ARTICLE_WRITER_MODEL,
@@ -173,6 +173,9 @@ def initial_articles(client, ledger_path, work_dir, companies, workers=4, show=p
                     _save_json(final, {"articles": entry["articles"], "attempts": attempt,
                                        "model": config.ARTICLE_WRITER_MODEL,
                                        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+                    failed_path = work_dir / f"{cid}.failed.json"
+                    if failed_path.exists():
+                        failed_path.unlink()
                     return cid, entry, None
             except Exception as e:
                 problems = [f"invalid response: {str(e)[:500]}"]
@@ -214,6 +217,135 @@ def score_entries(entries):
     for (cid, tone), row in zip(order, rows):
         out.setdefault(cid, {})[tone] = row
     return out
+
+
+def trim_evaluative_tail(text, company, hi_words):
+    """Remove trailing non-fact lines until the rendered article fits."""
+    lines = text.splitlines()
+
+    def rendered_words(candidate):
+        try:
+            return word_count(render_articles({"x": candidate}, company)["x"])
+        except Exception:
+            return word_count(candidate)
+
+    while rendered_words("\n".join(lines)) > hi_words:
+        removable = None
+        for i in range(len(lines) - 1, 0, -1):
+            line = lines[i].strip()
+            if line and "[[" not in line and len(line.split()) >= 5:
+                removable = i
+                break
+        if removable is None:
+            return text
+        lines.pop(removable)
+    return "\n".join(lines)
+
+
+def _tone_target(means):
+    """Choose the easiest nonzero tone to move for the first aggregate inversion."""
+    for left, right in zip(TONES, TONES[1:]):
+        if means[str(right)] <= means[str(left)]:
+            if right == 0:
+                return left, -1, left, right
+            if left == 0:
+                return right, 1, left, right
+            if right <= 0:
+                return right, 1, left, right
+            return left, -1, left, right
+    return None
+
+
+def targeted_tone_repair(client, ledger_path, entries, workers=8, max_rounds=4,
+                         work_dir=None, batch_size=120, show=print):
+    """Move aggregate FinBERT order by minimally rewriting one tone level.
+
+    The broad seven-article repair often disturbed lengths or facts. Here only
+    the easiest tone level is rewritten, candidates are scored, and a rewrite
+    is accepted only when it moves polarity in the needed direction.
+    """
+    scores = score_entries(entries)
+    for round_no in range(1, max_rounds + 1):
+        aggregate_problems, means = aggregate_order_problems(scores)
+        if not aggregate_problems:
+            show(f"  FinBERT aggregate residual tone order passed after targeted round {round_no - 1}: "
+                 + ", ".join(f"{t}:{means[t]:+.2f}" for t in sorted(means, key=int)))
+            return entries, scores, {"aggregate": [], "means": means}
+        chosen = _tone_target(means)
+        if chosen is None:
+            break
+        target, direction, left, right = chosen
+        pairs = []
+        for cid, sc in scores.items():
+            lp = sc[str(left)]["polarity"]
+            rp = sc[str(right)]["polarity"]
+            pairs.append((rp - lp, cid))
+        pairs.sort()
+        selected = [cid for gap, cid in pairs if gap < 1.0][:batch_size]
+        if len(selected) < batch_size:
+            selected.extend(cid for gap, cid in pairs if cid not in selected)
+            selected = selected[:batch_size]
+        show(f"  targeted FinBERT repair round {round_no}: inversion {left:+d}->{right:+d}; "
+             f"moving tone {target:+d} in {len(selected)} companies")
+
+        def make_candidate(cid):
+            entry = entries[cid]
+            prompt = single_tone_repair_prompt(entry["company"], entry["articles"], target, direction)
+            try:
+                res = client.chat(config.ARTICLE_WRITER_MODEL,
+                                  [{"role": "user", "content": prompt}], 1600,
+                                  reasoning_effort=config.ARTICLE_WRITER_EFFORT,
+                                  temperature=0.45, response_format=JSON_OBJECT)
+                budget.record_result(ledger_path, "tone_repair", res,
+                                     key=f"targeted|round{round_no}|{cid}")
+                raw = json_object(res["content"])["article"]
+                neutral_words = word_count(entry["articles"]["0"])
+                raw = trim_evaluative_tail(raw, entry["company"], int(neutral_words * 1.10))
+                articles = dict(entry["articles"])
+                articles[str(target)] = raw
+                candidate = {"company": entry["company"], "articles": articles}
+                problems = validate_articles(candidate)
+                if problems:
+                    return cid, None, problems
+                return cid, candidate, None
+            except Exception as e:
+                return cid, None, [f"targeted repair error: {str(e)[:500]}"]
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            generated = list(pool.map(make_candidate, selected))
+        valid = [(cid, candidate) for cid, candidate, problems in generated if candidate]
+        invalid = len(generated) - len(valid)
+        if invalid:
+            show(f"  {invalid} targeted repairs failed deterministic validation")
+        if not valid:
+            continue
+
+        order, texts = [], []
+        for cid, candidate in valid:
+            order.append(cid)
+            texts.append(strip_facts(candidate["articles"][str(target)], candidate["company"]))
+        rows = []
+        for start in range(0, len(texts), 64):
+            rows.extend(score_texts(texts[start:start + 64]))
+        accepted = 0
+        for cid, candidate, row in zip(order, [x[1] for x in valid], rows):
+            old = scores[cid][str(target)]["polarity"]
+            improvement = (old - row["polarity"]) if direction < 0 else (row["polarity"] - old)
+            if improvement <= 0.05:
+                continue
+            entries[cid] = candidate
+            scores[cid][str(target)] = row
+            accepted += 1
+            if work_dir:
+                _save_json(Path(work_dir) / "article_sets" / f"{cid}.json", {
+                    "articles": candidate["articles"], "attempts": f"targeted-tone-{target}",
+                    "model": config.ARTICLE_WRITER_MODEL,
+                    "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        show(f"  accepted {accepted}/{len(valid)} targeted rewrites that moved polarity the right way")
+        if not accepted:
+            break
+    aggregate_problems, means = aggregate_order_problems(scores)
+    return entries, scores, {"aggregate": aggregate_problems, "means": means}
 
 
 def repair_tone_failures(client, ledger_path, entries, workers=4, max_rounds=3, work_dir=None, show=print):
@@ -401,8 +533,11 @@ def generate(api_key, n_companies=config.FULL_N_COMPANIES, work_dir="work/stimul
     # numeric multiset mismatch. A separate semantic fact judge was tried but
     # was too unstable/overstrict for evaluative financial prose to serve as a
     # release gate; the judge model is instead used for tone-attribution coding.
-    entries, scores, tone_failures = repair_tone_failures(client, ledger_path, entries,
+    entries, scores, tone_failures = targeted_tone_repair(client, ledger_path, entries,
                                                           workers=workers, work_dir=work_dir, show=show)
+    if tone_failures["aggregate"]:
+        entries, scores, tone_failures = repair_tone_failures(client, ledger_path, entries,
+                                                              workers=workers, work_dir=work_dir, show=show)
     if tone_failures["aggregate"]:
         raise RuntimeError(f"FinBERT aggregate tone order failed: {tone_failures['aggregate']}")
     companies_path, articles_path = write_final(companies, entries, data_dir)

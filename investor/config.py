@@ -73,7 +73,7 @@ EXTREME_TONES = (-3, 3)       # articles shown side by side in Task C
 # Networking.
 TIMEOUT_SECONDS = 600         # River allows up to 15 min; 10 min is plenty
 MAX_RETRIES = 5
-WORKERS = 8                   # calls running at the same time
+WORKERS = 16                  # calls running at the same time
 
 # H2/H3 look at trials where tone moved the money by at least this much
 # (stock dollars, compared with the same company's neutral article).
