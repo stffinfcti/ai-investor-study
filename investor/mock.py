@@ -22,7 +22,8 @@ class MockRiverClient:
                 self._lookup[text] = (cid, int(tone))
 
     def list_models(self):
-        return ["zai-org/GLM-5.3-Flash", "deepseek-ai/DeepSeek-V4.1-Flash", "mock/other-model"]
+        return ["zai-org/GLM-5.3-Flash", "deepseek-ai/DeepSeek-V4.1-Flash",
+                "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4", "mock/other-model"]
 
     def _rng(self, model, messages):
         seed = hashlib.sha256((model + str(messages)).encode()).hexdigest()

@@ -4,6 +4,7 @@
 .venv/
 # Run outputs (raw model answers can be large; publish a cleaned copy instead)
 results/
+work/
 __pycache__/
 .pytest_cache/
 *.pyc

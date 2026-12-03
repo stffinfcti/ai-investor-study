@@ -88,20 +88,23 @@ class RiverClient:
         return [m["id"] for m in r.json().get("data", [])]
 
     # -- chat call with retries and cost cap ---------------------------------
-    def chat(self, model, messages, max_tokens, reasoning_effort=config.REASONING_EFFORT,
-             temperature=config.TEMPERATURE):
+    def chat(self, model, messages, max_tokens, reasoning_effort=None,
+             temperature=config.TEMPERATURE, response_format=None):
         """Send one chat request. Returns a dict (see the end of this method).
 
         Raises CostCapReached before sending if the call could pass the cap.
         """
+        effort = config.reasoning_effort_for(model) if reasoning_effort is None else reasoning_effort
         prompt_chars = "".join(m["content"] for m in messages)
         worst = call_cost(model, estimate_tokens(prompt_chars), max_tokens, self.prices)
         self.tracker.reserve(worst)
 
         body = {"model": model, "messages": messages, "max_tokens": max_tokens,
                 "temperature": temperature}
-        if reasoning_effort:
-            body["reasoning_effort"] = reasoning_effort
+        if effort:
+            body["reasoning_effort"] = effort
+        if response_format:
+            body["response_format"] = response_format
 
         attempt, last_error, unknown_charges, settled = 0, None, 0.0, False
         try:
