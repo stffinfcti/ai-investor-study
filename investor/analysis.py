@@ -390,4 +390,8 @@ def summarize(out_dir="results", show=print, make_charts=True):
 
 
 if __name__ == "__main__":
-    summarize()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="results")
+    args = ap.parse_args()
+    summarize(args.out)
