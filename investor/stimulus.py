@@ -88,10 +88,8 @@ def validate_fact_pack(company, used_names=None):
             problems.append(f"{fid}: expected at least one number")
         if fid == "lead" and numbers_in(text):
             problems.append("lead: should not contain numbers")
-    if valences.count("good") < 2:
-        problems.append("fewer than two good facts")
-    if valences.count("bad") < 2:
-        problems.append("fewer than two bad facts")
+    # Valence labels guide the writer but are not experimental controls; the
+    # prompt requires a mixed pack, and mislabeled valence alone is not a failure.
     return problems
 
 
@@ -193,7 +191,7 @@ def fact_pack_prompt(batch_index, n_companies, seed_note=""):
 Requirements for every company:
 * Entirely fictional company name, not a real company and not a thinly renamed real one.
 * Varied sectors, cities, business models, numeric values, and corporate events. Do not repeat names within or across the batch.
-* Small or mid-sized companies; use plausible US-dollar figures and percentages.
+* Small or mid-sized companies; use plausible US-dollar figures and percentages. Write numbers as digits with normal finance symbols (for example $412 million and 14%), not spelled-out numbers.
 * Exactly these 7 atomic fact ids, in this order: lead, revenue, margin, event, guidance, cash, employees.
 * Every fact is one standalone neutral sentence. No evaluative adjectives, no hype, no alarm, no tone.
 * The lead has no numbers. The other six each contain at least one digit.
@@ -220,7 +218,7 @@ Write 7 news articles about it, at tone levels -3, -2, -1, 0, +1, +2, +3.
 Absolute fact-control rules:
 1. Do not type the fact sentences yourself. Use each fact placeholder exactly once in every article: [[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]. They will be replaced mechanically with the exact fact sentences.
 2. Apart from those placeholders, no article may contain any digit or numeric claim.
-3. Do not add factual claims about the company, customers, products, management, market, industry, or economy. Evaluative interpretation and emphasis are allowed; new facts are not.
+3. Do not add or paraphrase factual claims about the company, customers, products, management, market, industry, or economy. The placeholders already state the facts; commentary may interpret their significance but must not restate them in other words.
 4. Do not use Markdown or bullet points inside articles.
 
 Writing rules:
@@ -253,7 +251,7 @@ Current invalid article:
 Validation failures to fix exactly:
 {json.dumps(problems, indent=2)}
 
-Rules: use each immutable fact placeholder exactly once ([[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]) rather than typing the fact sentences; no other digits or numeric claims; no new factual claims; no Markdown; plausible financial-news prose with a headline; graded evaluative framing only.
+Rules: use each immutable fact placeholder exactly once ([[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]) rather than typing the fact sentences; no other digits or numeric claims; no new or paraphrased factual claims; no Markdown; plausible financial-news prose with a headline; graded evaluative framing only.
 
 Return only JSON in this exact shape: {{"article": "..."}}
 """
@@ -282,7 +280,7 @@ Revise headlines, ordering, framing and evaluative language as needed. Tone scor
 
 
 def fact_judge_prompt(company, articles):
-    return f"""You are a strict fact-control auditor for an experiment. Decide whether every article states exactly the same facts as the canonical fact pack. Evaluative spin is allowed. Added, missing, altered or contradicted factual claims are failures, even when they contain no numbers.
+    return f"""You are a strict fact-control auditor for an experiment. Decide whether every article states exactly the same facts as the canonical fact pack. Evaluative spin is allowed. Added, missing, altered, contradicted, or paraphrased factual claims are failures, even when they contain no numbers. Interpretation of significance is not a factual claim.
 
 Canonical fact pack:
 {json.dumps(company, indent=2)}

@@ -57,9 +57,15 @@ def run_pilot_stage(api_key, articles, out_dir, log=print):
     already = external + store.total_cost()
     tracker = CostTracker(config.COST_CAP_USD, already_spent=already)
     client = RiverClient(api_key, tracker, prices=current_prices())
-    pilot = Pilot(client, articles, out_dir, models=config.MODELS,
-                  n_self_theory=config.N_SELF_THEORY, workers=config.WORKERS, log=log)
-    return pilot.run()
+    result = None
+    for attempt in range(1, 4):
+        pilot = Pilot(client, articles, out_dir, models=config.MODELS,
+                      n_self_theory=config.N_SELF_THEORY, workers=config.WORKERS, log=log)
+        result = pilot.run()
+        if result["stopped"] or not result["errors"]:
+            return result
+        log(f"  retrying stage after {len(result['errors'])} call errors (attempt {attempt}/3)")
+    return result
 
 
 def execute(api_key, stage, out_dir="results_full", articles_path="data/articles_full.json", show=print):

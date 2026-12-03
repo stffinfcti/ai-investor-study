@@ -245,3 +245,34 @@ def test_pilot_stops_when_river_refuses(tmp_path):
     s = p.run()
     assert s["stopped"] and "HTTP 404" in s["stopped"]
     assert len(s["errors"]) <= config.WORKERS   # stops quickly, not 650 errors
+
+
+def test_placeholder_articles_render_and_validate():
+    from investor.stimulus import validate_articles
+    company = {"id": "T001", "name": "Testco", "facts": [
+        {"id": "lead", "text": "Testco makes industrial sensors."},
+        {"id": "revenue", "text": "Revenue rose 10% to $100 million."},
+        {"id": "margin", "text": "Operating margin fell to 5% from 8%."},
+        {"id": "event", "text": "The company opened 2 plants."},
+        {"id": "guidance", "text": "The company kept guidance at $110 million."},
+        {"id": "cash", "text": "The company held $20 million in cash and $5 million in debt."},
+        {"id": "employees", "text": "The company employs approximately 500 people."},
+    ]}
+    raw = {str(t): "Headline\n\n[[lead]] [[revenue]] [[margin]] [[event]] [[guidance]] [[cash]] [[employees]] " + ("Careful context. " * (30 + t)) for t in range(-3, 4)}
+    entry = {"company": company, "articles": raw}
+    problems = validate_articles(entry)
+    assert "placeholder" not in " ".join(problems)
+    rendered = entry["articles"]["0"]
+    assert "[[" not in rendered and "Testco makes industrial sensors." in rendered
+
+
+def test_measured_projection_scales_company_tasks_not_d():
+    from investor.full_study import measured_projection
+    recs = []
+    for task, cost in [("A", 0.001), ("B", 0.002), ("C", 0.003), ("D", 0.004)]:
+        recs.append({"model": "m", "task": task, "cost_usd": cost})
+    p = measured_projection(recs, n_companies=400)
+    rows = {(r["model"], r["task"]): r for r in p["rows"]}
+    assert rows[("m", "A")]["projected_final_calls"] == 2800
+    assert rows[("m", "C")]["projected_final_calls"] == 800
+    assert rows[("m", "D")]["projected_final_calls"] == 1

@@ -224,7 +224,7 @@ def cost_projection(records):
     for r in records:
         per_call.setdefault((short(r["model"]), r["task"]), []).append(r.get("cost_usd", 0.0))
     # Calls per model in the main study (study plan, sections 4, 5 and 11).
-    main_calls = {"A": 400 * 7 + 400, "B": 400 * 7 + 400, "C": 400 * 2, "D": 50}
+    main_calls = {"A": 400 * 7, "B": 400 * 7, "C": 400 * 2, "D": 50}
     rows, total = [], 0.0
     for (model, task), costs in sorted(per_call.items()):
         avg = sum(costs) / len(costs)
@@ -233,10 +233,7 @@ def cost_projection(records):
         rows.append({"model": model, "task": task, "pilot_calls": len(costs),
                      "avg_cost_per_call": avg, "main_study_calls": main_calls[task],
                      "projected_usd": cost})
-    # Not measured by the pilot: writing 400 companies' articles and judging.
-    # Plan estimates (section 11): $0.78 and $1.29.
-    extra = 0.78 + 1.29
-    return pd.DataFrame(rows), total, total + extra
+    return pd.DataFrame(rows), total, total
 
 
 def positive_drop_analysis(a):
@@ -357,8 +354,8 @@ def summarize(out_dir="results", show=print, make_charts=True):
     proj, tested, total = cost_projection(records)
     if spent > 0:
         show("\n--- What the main study would cost on River ---")
-        show(f"Testing both models: ${tested:.2f}. Plus article writing and judging "
-             f"(plan estimate $2.07): about ${total:.2f} of your $15.")
+        show(f"Naive scaling of measured study calls: ${tested:.2f}. The authoritative "
+             "cost gate is the 20-company measured projection.")
     else:
         show("\n(No money was spent, so there is no River cost projection. A free local run or a "
              "dry run can't predict River's token use.)")
