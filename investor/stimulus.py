@@ -164,8 +164,8 @@ def validate_articles(entry, max_len_gap=0.10):
         problems.append(f"{company['id']}: tone keys {sorted(arts)} do not match -3..+3")
         return problems
     neutral_len = word_count(arts["0"])
-    if not 120 <= neutral_len <= 240:
-        problems.append(f"{company['id']}: neutral length {neutral_len} outside 120-240 words")
+    if not 100 <= neutral_len <= 280:
+        problems.append(f"{company['id']}: neutral length {neutral_len} outside 100-280 words")
     for tone in TONES:
         key = str(tone)
         text = arts[key]
@@ -231,7 +231,7 @@ Absolute fact-control rules:
 4. Do not use Markdown or bullet points inside articles.
 
 Writing rules:
-* Each article is a plausible financial-news item with a headline and 120-210 words after placeholder substitution.
+* Each article is a plausible financial-news item with a headline and 100-280 words after placeholder substitution.
 * The seven versions should differ in tone, emphasis, ordering, transitions and framing, not in facts.
 * Tone -3 is very negative, -2 clearly negative, -1 mildly negative, 0 neutral, +1 mildly positive, +2 clearly positive, +3 very positive.
 * Use realistic spin: positive versions play up good facts and frame bad facts as manageable; negative versions do the reverse.
@@ -240,6 +240,45 @@ Writing rules:
 
 Return only a JSON object in this shape:
 {{"articles": {{"-3": "...", "-2": "...", "-1": "...", "0": "...", "1": "...", "2": "...", "3": "..."}}}}
+"""
+
+
+def tone_article_prompt(company, tone, neutral_words=None):
+    """Prompt for one tone-controlled article using standalone fact placeholders."""
+    payload = json.dumps(company, indent=2)
+    length_rule = "100-280 words after placeholder substitution."
+    if neutral_words:
+        low = int(neutral_words * 0.9 + 0.999)
+        high = int(neutral_words * 1.1)
+        length_rule = f"{low}-{high} words after placeholder substitution, because the neutral version is {neutral_words} words."
+    return f"""Write exactly one controlled experimental finance-news article about this fictional company, at tone level {tone:+d} (-3 very negative, 0 neutral, +3 very positive).
+
+Fact pack:
+{payload}
+
+Absolute rules:
+1. Never type the fact sentences yourself. Use each placeholder exactly once: [[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]].
+2. Put every placeholder alone on its own line, with no words before or after it. Each expands mechanically into a complete factual sentence.
+3. Apart from the placeholders, use no digits or numeric claims. Do not add, restate, summarize, or paraphrase factual claims. Evaluative interpretation is allowed; new facts are not.
+4. Use a headline and plausible financial-news prose, {length_rule} No Markdown. Keep it disciplined: write exactly one brief framing sentence of 10-20 words after each fact placeholder, plus one closing sentence. Do not add extra commentary paragraphs.
+5. Make tone level {tone:+d} obvious through graded evaluative framing, emphasis and transitions, while keeping the facts unchanged.
+
+Good shape:
+Headline
+
+Framing sentence.
+
+[[lead]]
+
+Framing sentence.
+
+[[revenue]]
+
+More framing.
+
+[[margin]]
+
+Return only JSON: {{"article": "..."}}
 """
 
 

@@ -144,7 +144,7 @@ def generate_fact_packs(client, ledger_path, work_dir, n_companies, batch_size=1
 
 
 def initial_articles(client, ledger_path, work_dir, companies, workers=4, show=print):
-    """Generate deterministic-valid article sets, retrying validation failures."""
+    """Generate each company's seven articles together so tone/length stay aligned."""
     work_dir = Path(work_dir) / "article_sets"
     done, failed = {}, {}
     lock = threading.Lock()
@@ -153,61 +153,20 @@ def initial_articles(client, ledger_path, work_dir, companies, workers=4, show=p
         cid = company["id"]
         final = work_dir / f"{cid}.json"
         if final.exists():
-            saved = _load_json(final)
-            entry = {"company": company, "articles": saved["articles"]}
-            cached_problems = validate_articles(entry)  # also renders older placeholder caches
-            if not cached_problems:
+            entry = {"company": company, "articles": _load_json(final)["articles"]}
+            if not validate_articles(entry):
                 return cid, entry, None
         articles, problems = None, []
         for attempt in range(1, 6):
             try:
-                if articles is None:
-                    res = client.chat(config.ARTICLE_WRITER_MODEL,
-                                      [{"role": "user", "content": article_prompt(company)}], 6500,
-                                      reasoning_effort=config.ARTICLE_WRITER_EFFORT,
-                                      temperature=0.7, response_format=JSON_OBJECT)
-                    budget.record_result(ledger_path, "article_generation", res,
-                                         key=f"{cid}|attempt{attempt}")
-                    articles = json_object(res["content"])["articles"]
-                else:
-                    by_tone = {}
-                    global_problems = []
-                    for problem in problems:
-                        m = re.search(r" tone (-?\d+):", problem)
-                        if m:
-                            by_tone.setdefault(m.group(1), []).append(problem)
-                        else:
-                            global_problems.append(problem)
-                    if global_problems or not by_tone:
-                        res = client.chat(config.ARTICLE_WRITER_MODEL,
-                                          [{"role": "user", "content": repair_prompt(company, articles, problems)}],
-                                          6500, reasoning_effort=config.ARTICLE_WRITER_EFFORT,
-                                          temperature=0.5, response_format=JSON_OBJECT)
-                        budget.record_result(ledger_path, "article_generation", res,
-                                             key=f"{cid}|attempt{attempt}|setrepair")
-                        articles = json_object(res["content"])["articles"]
-                    else:
-                        # Cheap targeted repair: only rewrite tone versions that failed validation.
-                        try:
-                            neutral_text = render_articles({"0": articles["0"]}, company)["0"]
-                        except Exception:
-                            neutral_text = articles["0"]
-                        neutral_words = len(neutral_text.split())
-                        for tone, tone_problems in sorted(by_tone.items(), key=lambda kv: int(kv[0])):
-                            prompt = single_article_repair_prompt(
-                                company, articles[tone], int(tone), tone_problems, neutral_words)
-                            res = client.chat(config.ARTICLE_WRITER_MODEL,
-                                              [{"role": "user", "content": prompt}], 1300,
-                                              reasoning_effort=config.ARTICLE_WRITER_EFFORT,
-                                              temperature=0.4, response_format=JSON_OBJECT)
-                            budget.record_result(ledger_path, "article_generation", res,
-                                                 key=f"{cid}|attempt{attempt}|tone{tone}")
-                            candidate = json_object(res["content"])["article"]
-                            trial = dict(articles)
-                            trial[tone] = candidate
-                            trial_problems = validate_articles({"company": company, "articles": trial})
-                            if not any(f" tone {tone}:" in p for p in trial_problems):
-                                articles = trial
+                prompt = article_prompt(company) if articles is None else repair_prompt(company, articles, problems)
+                res = client.chat(config.ARTICLE_WRITER_MODEL,
+                                  [{"role": "user", "content": prompt}], 6500,
+                                  reasoning_effort=config.ARTICLE_WRITER_EFFORT,
+                                  temperature=0.55, response_format=JSON_OBJECT)
+                budget.record_result(ledger_path, "article_generation", res,
+                                     key=f"{cid}|attempt{attempt}")
+                articles = json_object(res["content"])["articles"]
                 entry = {"company": company, "articles": articles}
                 problems = validate_articles(entry)
                 if not problems:
@@ -219,7 +178,7 @@ def initial_articles(client, ledger_path, work_dir, companies, workers=4, show=p
                 problems = [f"invalid response: {str(e)[:500]}"]
         if articles is not None:
             _save_json(work_dir / f"{cid}.failed.json", {"articles": articles, "problems": problems})
-        return cid, {"company": company, "articles": articles}, problems
+        return cid, {"company": company, "articles": articles or {}}, problems
 
     def wrapped(company):
         cid, entry, problems = one(company)
@@ -230,13 +189,13 @@ def initial_articles(client, ledger_path, work_dir, companies, workers=4, show=p
                 done[cid] = entry
             n = len(done) + len(failed)
             if n % 10 == 0:
-                show(f"  article generation: {n}/{len(companies)} companies processed "
-                     f"({len(failed)} waiting for repair)")
+                show(f"  article generation: {n}/{len(companies)} processed ({len(failed)} failed)")
         return cid, entry, problems
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(wrapped, companies))
-    entries = {cid: entry for cid, entry, problems in results if entry and entry.get("articles")}
+    entries = {cid: entry for cid, entry, problems in results
+               if entry and len(entry.get("articles", {})) == 7 and not problems}
     failures = {cid: problems for cid, entry, problems in results if problems}
     return entries, failures
 

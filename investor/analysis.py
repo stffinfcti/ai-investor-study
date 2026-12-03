@@ -77,7 +77,10 @@ def load_records(out_dir="results"):
 
 
 def short(model):
-    return model.split("/")[-1]
+    name = model.split("/")[-1]
+    if name.startswith("NVIDIA-Nemotron-3.5-Super"):
+        return "Nemotron-3.5-Super"
+    return name
 
 
 def table_a(records, tone_judgments=None):

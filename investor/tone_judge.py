@@ -135,7 +135,19 @@ def run(records, out_dir, api_key, ledger_path=config.BUDGET_LEDGER, workers=4, 
     tracker = CostTracker(config.COST_CAP_USD, already_spent=budget.spent(ledger_path) + store_spent)
     client = RiverClient(api_key, tracker, prices=current_prices())
     items = list(iter_tone_items(records))
-    labels, errors = label_texts(client, ledger_path, items, out_dir, workers=workers, show=show)
+    labels, errors = {}, []
+    remaining = items
+    for attempt in range(1, 3):
+        new_labels, errors = label_texts(client, ledger_path, remaining, out_dir, workers=workers, show=show)
+        labels.update(new_labels)
+        if not errors:
+            break
+        bad = {e["item_key"] for e in errors}
+        remaining = [item for item in items if item["item_key"] in bad]
+        show(f"  retrying {len(remaining)} tone-judge parse failures (attempt {attempt}/2)")
+    missing = [item["item_key"] for item in items if item["item_key"] not in labels]
+    if missing:
+        raise RuntimeError(f"tone judge incomplete: {len(missing)} items unlabeled after retries")
     labels_path = out_dir / "tone_judge_labels.jsonl"
     with labels_path.open("w") as f:
         for row in sorted(labels.values(), key=lambda r: r["item_key"]):

@@ -16,7 +16,7 @@ def clean_records(records):
     for r in records:
         parsed = r.get("parsed") or {}
         row = {
-            "key": r.get("key"), "task": r.get("task"), "model": r.get("model"),
+            "trial_id": r.get("key"), "task": r.get("task"), "model": r.get("model"),
             "company_id": r.get("company_id"), "tone": r.get("tone"), "rep": r.get("rep"),
             "hint": r.get("hint"), "time": r.get("time"),
             "cost_usd": r.get("cost_usd"), "prompt_tokens": r.get("prompt_tokens"),
