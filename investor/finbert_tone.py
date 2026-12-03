@@ -76,12 +76,12 @@ def aggregate_polarities(score_map):
     }
 
 
-def aggregate_order_problems(score_map):
+def aggregate_order_problems(score_map, min_margin=0.0):
     """The release gate: mean residual FinBERT polarity must strictly increase."""
     means = aggregate_polarities(score_map)
     problems = []
     for left, right in zip(TONES, TONES[1:]):
-        if means[str(right)] <= means[str(left)]:
+        if means[str(right)] <= means[str(left)] + min_margin:
             problems.append(f"aggregate mean inversion at {left:+d}->{right:+d}: "
                             f"{means[str(left)]:+.3f} then {means[str(right)]:+.3f}")
     return problems, means

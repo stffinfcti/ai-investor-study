@@ -242,10 +242,10 @@ def trim_evaluative_tail(text, company, hi_words):
     return "\n".join(lines)
 
 
-def _tone_target(means):
+def _tone_target(means, min_margin=0.0):
     """Choose the easiest nonzero tone to move for the first aggregate inversion."""
     for left, right in zip(TONES, TONES[1:]):
-        if means[str(right)] <= means[str(left)]:
+        if means[str(right)] <= means[str(left)] + min_margin:
             if right == 0:
                 return left, -1, left, right
             if left == 0:
@@ -266,12 +266,12 @@ def targeted_tone_repair(client, ledger_path, entries, workers=8, max_rounds=4,
     """
     scores = score_entries(entries)
     for round_no in range(1, max_rounds + 1):
-        aggregate_problems, means = aggregate_order_problems(scores)
+        aggregate_problems, means = aggregate_order_problems(scores, min_margin=0.30)
         if not aggregate_problems:
             show(f"  FinBERT aggregate residual tone order passed after targeted round {round_no - 1}: "
                  + ", ".join(f"{t}:{means[t]:+.2f}" for t in sorted(means, key=int)))
             return entries, scores, {"aggregate": [], "means": means}
-        chosen = _tone_target(means)
+        chosen = _tone_target(means, min_margin=0.30)
         if chosen is None:
             break
         target, direction, left, right = chosen
@@ -344,7 +344,7 @@ def targeted_tone_repair(client, ledger_path, entries, workers=8, max_rounds=4,
         show(f"  accepted {accepted}/{len(valid)} targeted rewrites that moved polarity the right way")
         if not accepted:
             break
-    aggregate_problems, means = aggregate_order_problems(scores)
+    aggregate_problems, means = aggregate_order_problems(scores, min_margin=0.30)
     return entries, scores, {"aggregate": aggregate_problems, "means": means}
 
 
