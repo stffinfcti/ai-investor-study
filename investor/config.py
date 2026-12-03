@@ -60,7 +60,7 @@ REASONING_EFFORT = "low"      # lowest level most study models accept
 REASONING_EFFORT_BY_MODEL = {
     "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": "medium",
 }
-MAX_TOKENS = {"A": 1200, "B": 600, "C": 1200, "D": 600}  # includes reasoning
+MAX_TOKENS = {"A": 4800, "B": 2400, "C": 6000, "D": 2400}  # includes reasoning
 
 
 def reasoning_effort_for(model):
