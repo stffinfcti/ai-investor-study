@@ -18,7 +18,7 @@ from pathlib import Path
 from . import budget, config
 from .parsing import mentions_tone
 from .pricing import current_prices
-from .river import RiverClient
+from .river import CostTracker, RiverClient
 from .stimulus import json_object
 
 JSON_OBJECT = {"type": "json_object"}
@@ -131,7 +131,8 @@ def human_coding_sample(labels, n=50, seed=23):
 
 def run(records, out_dir, api_key, ledger_path=config.BUDGET_LEDGER, workers=4, show=print):
     out_dir = Path(out_dir)
-    tracker = budget.tracker(ledger_path, cap=config.COST_CAP_USD)
+    store_spent = sum(r.get("cost_usd", 0.0) for r in records)
+    tracker = CostTracker(config.COST_CAP_USD, already_spent=budget.spent(ledger_path) + store_spent)
     client = RiverClient(api_key, tracker, prices=current_prices())
     items = list(iter_tone_items(records))
     labels, errors = label_texts(client, ledger_path, items, out_dir, workers=workers, show=show)

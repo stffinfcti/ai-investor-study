@@ -46,11 +46,22 @@ def publish(out_dir="results_full", public_dir="results_public", show=print):
     (public_dir / "summary.txt").write_text("\n".join(lines) + "\n")
 
     for name in ["money_vs_tone.png", "reasoning_vs_reason.png", "cost_projection.json",
-                 "judge_agreement_sample.json", "human_coding_sample.jsonl",
-                 "tone_judge_labels.jsonl"]:
+                 "judge_agreement_sample.json", "human_coding_sample.jsonl"]:
         src = out_dir / name
         if src.exists():
             shutil.copy2(src, public_dir / name)
+
+    # Publish judge labels without the underlying reason/reasoning text; the
+    # separate 50-item human sample is the intended text export.
+    src = out_dir / "tone_judge_labels.jsonl"
+    if src.exists():
+        with src.open() as fin, (public_dir / "tone_judge_labels_clean.jsonl").open("w") as fout:
+            for line in fin:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                row.pop("text", None)
+                fout.write(json.dumps(row) + "\n")
 
     # Validation/audit summaries live in gitignored work/; copy the committable summaries.
     for src, dest in [

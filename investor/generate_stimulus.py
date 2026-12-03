@@ -96,7 +96,50 @@ def generate_fact_packs(client, ledger_path, work_dir, n_companies, batch_size=1
     names = [c["name"].lower() for c in companies]
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
-        raise RuntimeError(f"duplicate company names across fact batches: {duplicates[:5]}")
+        show(f"  repairing {len(duplicates)} duplicate company names across batches")
+        used = set()
+        replacements = {}
+        for i, company in enumerate(companies):
+            low = company["name"].lower()
+            if low not in used:
+                used.add(low)
+                continue
+            replacements[i] = low
+            used.add(low)  # still reserved while its replacement is generated
+        for i, low in sorted(replacements.items()):
+            avoid = sorted(used)
+            replacement = None
+            problems = []
+            for attempt in range(1, 5):
+                prompt = fact_pack_prompt(1000 + i, 1, seed_note=
+                    "The name must be clearly different from every one of these existing names: " + ", ".join(avoid))
+                if problems:
+                    prompt += "\nPrevious validation problems; avoid them exactly:\n" + json.dumps(problems, indent=2)
+                res = client.chat(config.ARTICLE_WRITER_MODEL,
+                                  [{"role": "user", "content": prompt}], 1800,
+                                  reasoning_effort=config.ARTICLE_WRITER_EFFORT,
+                                  temperature=0.9, response_format=JSON_OBJECT)
+                budget.record_result(ledger_path, "fact_generation", res,
+                                     key=f"duplicate_repair|{i}|attempt{attempt}")
+                try:
+                    candidate = json_object(res["content"])["companies"][0]
+                    candidate["id"] = companies[i]["id"]
+                    problems = validate_fact_pack(candidate, used)
+                    if not problems:
+                        replacement = candidate
+                        break
+                except Exception as e:
+                    problems = [f"invalid response: {str(e)[:500]}"]
+            if replacement is None:
+                raise RuntimeError(f"could not repair duplicate company name {low!r}: {problems[:3]}")
+            companies[i] = replacement
+            used.add(replacement["name"].lower())
+            batch_index = i // batch_size
+            batch_path = work_dir / f"batch_{batch_index:03d}.json"
+            payload = _load_json(batch_path)
+            payload["companies"][i % batch_size] = replacement
+            _save_json(batch_path, payload)
+            show(f"  duplicate repaired: {companies[i]['id']} -> {replacement['name']}")
     return companies
 
 
