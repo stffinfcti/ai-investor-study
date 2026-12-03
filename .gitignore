@@ -1,0 +1,9 @@
+# Never commit keys
+.env
+*.key
+# Run outputs (raw model answers can be large; publish a cleaned copy instead)
+results/
+__pycache__/
+.pytest_cache/
+*.pyc
+.ipynb_checkpoints/
