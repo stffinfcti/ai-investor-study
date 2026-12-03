@@ -2,6 +2,7 @@ requests>=2.28
 pandas>=1.5
 matplotlib>=3.6
 pytest>=7  # only for the offline tests
+nbformat>=5  # only for rebuilding notebooks/pilot_colab.ipynb
 # free mode only (preinstalled on Colab):
 # torch
 # transformers>=4.51

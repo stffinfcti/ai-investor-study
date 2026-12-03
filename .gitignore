@@ -1,6 +1,7 @@
 # Never commit keys
 .env
 *.key
+.venv/
 # Run outputs (raw model answers can be large; publish a cleaned copy instead)
 results/
 __pycache__/

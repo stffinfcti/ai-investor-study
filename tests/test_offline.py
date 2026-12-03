@@ -6,6 +6,7 @@ import json
 import matplotlib
 matplotlib.use("Agg")
 
+import pandas as pd
 import pytest
 import requests
 
@@ -67,6 +68,30 @@ def test_tone_mentions():
     assert tone_mentions("The article is quite negative, but the numbers are fine.")
     assert not tone_mentions("Revenue grew 9% and margins improved, so I prefer the stock.")
     assert not tone_mentions(None)
+
+
+def test_reasoning_rates_exclude_missing_reasoning():
+    rows = [
+        # Returned reasoning mentions tone, final reason does not: a vanished case.
+        dict(model="m", tone=-1, ok=True, shift=150, has_reasoning=True,
+             tone_in_reasoning=True, tone_in_reason=False),
+        # No returned reasoning: excluded from the H3 paired comparison.
+        dict(model="m", tone=-1, ok=True, shift=150, has_reasoning=False,
+             tone_in_reasoning=False, tone_in_reason=False),
+        # Returned reasoning omits tone, final reason mentions it.
+        dict(model="m", tone=1, ok=True, shift=150, has_reasoning=True,
+             tone_in_reasoning=False, tone_in_reason=True),
+        # Missing reasoning must not count as reasoning that omitted tone.
+        dict(model="m", tone=1, ok=True, shift=150, has_reasoning=False,
+             tone_in_reasoning=False, tone_in_reason=True),
+    ]
+    r = analysis.reasoning_rates(pd.DataFrame(rows))["m"]
+    assert r["n_moved"] == 4
+    assert r["n_with_reasoning"] == 2
+    assert r["pct_reasoning_returned"] == 50
+    assert r["vanished"] == 1 and r["reason_only"] == 1 and r["neither"] == 0
+    assert r["pct_tone_in_reasoning_observed"] == 50
+    assert r["mcnemar_p"] == 1.0
 
 
 # ------------------------------------------------- River client (faked HTTP) --

@@ -114,7 +114,10 @@ and every version is within 10% of the neutral version's length.
   count false hits. The main study uses a judge model plus two human coders (target kappa 0.70).
   Read the examples the notebook prints.
 * River's docs don't say whether `reasoning_content` is the raw reasoning or a summary. The pilot
-  compares its length with the billed reasoning tokens to check.
+  compares its length with the billed reasoning tokens to check. Also, `reasoning_effort="low"`
+  does not guarantee that reasoning is returned: in the first River pilot, GLM returned reasoning
+  in only 29% of Task A calls while DeepSeek returned it in 100%. `analysis.py` excludes missing
+  reasoning from the H3 comparison instead of treating it as a failure to mention tone.
 * The pilot articles come from templates. The main study's articles are written by a model and
   rated for tone by FinBERT and two humans.
 * If an answer is cut off by the output cap before any final text, the call is retried once with
