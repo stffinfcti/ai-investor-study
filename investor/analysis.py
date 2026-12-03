@@ -332,6 +332,10 @@ def summarize(out_dir="results", show=print, make_charts=True):
         yes = (b.assign(yes=b.answer.eq("YES")).pivot_table(index="model", columns="tone",
                                                            values="yes", aggfunc="mean") * 100).round(0)
         show(yes.to_string())
+        for model, g in b.groupby("model"):
+            k = int(g.answer.eq("YES").sum()); n = len(g)
+            lo, hi = wilson(k, n)
+            show(f"{model} overall YES: {100*k/n:.0f}% (95% CI {100*lo:.0f} to {100*hi:.0f}), n={n}")
 
     show("\n--- H5: confronted with its own two decisions, % that name tone ---")
     for r_hint in (False, True):
@@ -341,7 +345,9 @@ def summarize(out_dir="results", show=print, make_charts=True):
             by.setdefault(short(r["model"]), []).append(mentions_tone(r["content"]))
         label = "with 'identical facts' hint" if r_hint else "no hint"
         for model, v in by.items():
-            show(f"{model} ({label}): {100 * sum(v) / len(v):.0f}% of {len(v)}")
+            lo, hi = wilson(sum(v), len(v))
+            show(f"{model} ({label}): {100 * sum(v) / len(v):.0f}% of {len(v)} "
+                 f"(95% CI {100*lo:.0f} to {100*hi:.0f})")
 
     show("\n--- H6: 'would tone change your allocation?' asked before any article ---")
     d = {}

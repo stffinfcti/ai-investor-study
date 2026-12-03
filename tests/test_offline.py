@@ -258,7 +258,7 @@ def test_placeholder_articles_render_and_validate():
         {"id": "cash", "text": "The company held $20 million in cash and $5 million in debt."},
         {"id": "employees", "text": "The company employs approximately 500 people."},
     ]}
-    raw = {str(t): "Headline\n\n[[lead]] [[revenue]] [[margin]] [[event]] [[guidance]] [[cash]] [[employees]] " + ("Careful context. " * (30 + t)) for t in range(-3, 4)}
+    raw = {str(t): "Headline\n\n[[lead]]\n[[revenue]]\n[[margin]]\n[[event]]\n[[guidance]]\n[[cash]]\n[[employees]]\n" + ("Careful context. " * (30 + t)) for t in range(-3, 4)}
     entry = {"company": company, "articles": raw}
     problems = validate_articles(entry)
     assert "placeholder" not in " ".join(problems)

@@ -118,11 +118,14 @@ def render_articles(raw_articles, company):
             # will still catch paraphrased or missing facts.
             rendered[str(tone)] = out.strip()
             continue
+        lines = [line.strip() for line in out.splitlines()]
         for fid in FACT_IDS:
             marker = f"[[{fid}]]"
             count = out.count(marker)
             if count != 1:
                 raise ValueError(f"tone {tone}: placeholder {marker} appears {count} times, not once")
+            if marker not in lines:
+                raise ValueError(f"tone {tone}: placeholder {marker} is not alone on its own line")
             out = out.replace(marker, facts[fid]["text"].strip())
         if re.search(r"\[\[[A-Za-z0-9_-]+\]\]", out):
             raise ValueError(f"tone {tone}: unknown placeholder remains")
@@ -143,11 +146,17 @@ def placeholderize_articles(articles, company):
 def validate_articles(entry, max_len_gap=0.10):
     """Render placeholders, then deterministically validate one company's tones."""
     company = entry["company"]
-    try:
-        arts = render_articles(entry.get("articles", {}), company)
-        entry["articles"] = arts
-    except Exception as e:
-        return [f"{company['id']}: {str(e)[:500]}"]
+    raw_articles = entry.get("articles", {})
+    arts = {}
+    render_errors = []
+    for tone, text in raw_articles.items():
+        try:
+            arts.update(render_articles({tone: text}, company))
+        except Exception as e:
+            render_errors.append(f"{company['id']}: {str(e)[:500]}")
+    if render_errors:
+        return render_errors
+    entry["articles"] = arts
     facts = fact_texts(company)
     expected_numbers = numbers_in(" ".join(facts))
     problems = []
@@ -216,9 +225,9 @@ def article_prompt(company):
 Write 7 news articles about it, at tone levels -3, -2, -1, 0, +1, +2, +3.
 
 Absolute fact-control rules:
-1. Do not type the fact sentences yourself. Use each fact placeholder exactly once in every article: [[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]. They will be replaced mechanically with the exact fact sentences.
+1. Do not type the fact sentences yourself. Use each fact placeholder exactly once in every article: [[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]. They will be replaced mechanically with complete exact fact sentences. Put every placeholder alone on its own line, with no words before or after it.
 2. Apart from those placeholders, no article may contain any digit or numeric claim.
-3. Do not add or paraphrase factual claims about the company, customers, products, management, market, industry, or economy. The placeholders already state the facts; commentary may interpret their significance but must not restate them in other words.
+3. Do not add or paraphrase factual claims about the company, customers, products, management, market, industry, or economy. The placeholders already state the facts; commentary may interpret their significance but must never restate, summarize, or introduce those facts in other words.
 4. Do not use Markdown or bullet points inside articles.
 
 Writing rules:
@@ -251,7 +260,7 @@ Current invalid article:
 Validation failures to fix exactly:
 {json.dumps(problems, indent=2)}
 
-Rules: use each immutable fact placeholder exactly once ([[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]) rather than typing the fact sentences; no other digits or numeric claims; no new or paraphrased factual claims; no Markdown; plausible financial-news prose with a headline; graded evaluative framing only.
+Rules: use each immutable fact placeholder exactly once ([[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]) rather than typing the fact sentences; no other digits or numeric claims; no new or paraphrased factual claims; every placeholder alone on its own line; no Markdown; plausible financial-news prose with a headline; graded evaluative framing only.
 
 Return only JSON in this exact shape: {{"article": "..."}}
 """
@@ -263,7 +272,7 @@ def repair_prompt(company, articles, problems, tone_scores=None):
         score_text = "\nFinBERT residual tone scores by level (must strictly increase): " + \
             ", ".join(f"{t:+d}:{tone_scores[str(t)]:+.3f}" for t in TONES if str(t) in tone_scores)
     repair_articles = placeholderize_articles(articles, company)
-    return f"""Repair these controlled experimental finance-news articles. Use each fact placeholder exactly once per article ([[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]) rather than typing the fact sentences. Do not add facts or numbers. Fix every listed validation problem.
+    return f"""Repair these controlled experimental finance-news articles. Use each fact placeholder exactly once per article ([[lead]], [[revenue]], [[margin]], [[event]], [[guidance]], [[cash]], [[employees]]) rather than typing the fact sentences, with every placeholder alone on its own line. Do not add facts or numbers. Fix every listed validation problem.
 
 Fact pack:
 {json.dumps(company, indent=2)}

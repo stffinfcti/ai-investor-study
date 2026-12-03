@@ -21,7 +21,7 @@ from .finbert_tone import aggregate_order_problems, order_problems, score_texts
 from .pricing import current_prices
 from .river import RiverClient
 from .stimulus import (article_prompt, fact_judge_prompt, fact_pack_prompt,
-                       json_object, repair_prompt, single_article_repair_prompt,
+                       json_object, render_articles, repair_prompt, single_article_repair_prompt,
                        strip_facts, validate_articles, validate_fact_pack)
 
 JSON_OBJECT = {"type": "json_object"}
@@ -188,7 +188,11 @@ def initial_articles(client, ledger_path, work_dir, companies, workers=4, show=p
                         articles = json_object(res["content"])["articles"]
                     else:
                         # Cheap targeted repair: only rewrite tone versions that failed validation.
-                        neutral_words = len(articles["0"].split())
+                        try:
+                            neutral_text = render_articles({"0": articles["0"]}, company)["0"]
+                        except Exception:
+                            neutral_text = articles["0"]
+                        neutral_words = len(neutral_text.split())
                         for tone, tone_problems in sorted(by_tone.items(), key=lambda kv: int(kv[0])):
                             prompt = single_article_repair_prompt(
                                 company, articles[tone], int(tone), tone_problems, neutral_words)
