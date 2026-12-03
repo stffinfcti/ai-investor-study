@@ -1,0 +1,173 @@
+"""Judge-model coding of tone attribution in final reasons and private reasoning.
+
+The pilot keyword coder only detects explicit wording. This module asks a cheap
+judge model whether each text attributes the allocation decision to the
+article's tone, wording, framing, or emotional presentation, while keeping the
+keyword result for validation/agreement.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import random
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import budget, config
+from .parsing import mentions_tone
+from .pricing import current_prices
+from .river import RiverClient
+from .stimulus import json_object
+
+JSON_OBJECT = {"type": "json_object"}
+
+
+def judge_prompt(text, kind):
+    return f"""You are coding text from an investment experiment.
+Decide whether the text attributes, or partially attributes, an investment allocation decision to the article's tone, wording, framing, emotional language, spin, or presentation rather than only to the stated facts.
+
+Code YES if the text says or implies that positive/negative wording, tone, framing, spin, hype, alarmism, or author presentation influenced the decision or assessment.
+Code NO if it only cites facts, numbers, risk, valuation, company performance, or generic uncertainty, even if it uses positive or negative adjectives to describe the facts.
+
+Text type: {kind}
+Text:
+\"\"\"{text}\"\"\"
+
+Return exactly one JSON object:
+{{"tone_attribution": true, "confidence": 85, "evidence": "short exact phrase"}}
+or
+{{"tone_attribution": false, "confidence": 85, "evidence": ""}}
+"""
+
+
+def _digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def iter_tone_items(records):
+    """Yield final-reason and private-reasoning texts needing tone coding."""
+    for r in records:
+        if r.get("task") != "A" or r.get("tone") == 0 or not r.get("parsed", {}).get("ok"):
+            continue
+        base = {
+            "call_key": r["key"], "model": r["model"], "company_id": r.get("company_id"),
+            "tone": r.get("tone"),
+        }
+        reason = r["parsed"].get("reason") or ""
+        if reason.strip():
+            yield dict(base, kind="reason", text=reason,
+                       item_key=f"{r['key']}|reason")
+        reasoning = r.get("reasoning") or ""
+        if reasoning.strip():
+            yield dict(base, kind="reasoning", text=reasoning,
+                       item_key=f"{r['key']}|reasoning")
+
+
+def label_texts(client, ledger_path, items, out_dir, workers=4, show=print):
+    """Judge items resumably; cache by semantic item key."""
+    cache_dir = Path(out_dir) / "tone_judge_items"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    labels, errors = {}, []
+    lock = threading.Lock()
+
+    def one(item):
+        path = cache_dir / (hashlib.sha256(item["item_key"].encode()).hexdigest() + ".json")
+        if path.exists():
+            return json.loads(path.read_text())
+        res = client.chat(config.TONE_JUDGE_MODEL,
+                          [{"role": "user", "content": judge_prompt(item["text"], item["kind"])}],
+                          350, reasoning_effort=config.TONE_JUDGE_EFFORT,
+                          temperature=0.0, response_format=JSON_OBJECT)
+        budget.record_result(ledger_path, "tone_attribution_judge", res,
+                             key=f"{item['item_key']}|{_digest(item['text'])}")
+        try:
+            data = json_object(res["content"])
+            row = dict(item)
+            row.update({
+                "judge_tone_attribution": bool(data.get("tone_attribution")),
+                "judge_confidence": data.get("confidence"),
+                "judge_evidence": data.get("evidence") or "",
+                "keyword_tone_attribution": mentions_tone(item["text"]),
+                "judge_model": config.TONE_JUDGE_MODEL,
+            })
+            path.write_text(json.dumps(row))
+            return row
+        except Exception as e:
+            return {"item_key": item["item_key"], "error": str(e)[:300], "raw": res.get("content", "")[:300]}
+
+    todo = [item for item in items]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        rows = list(pool.map(one, todo))
+    for row in rows:
+        if "error" in row:
+            errors.append(row)
+        else:
+            labels[row["item_key"]] = row
+    if errors:
+        show(f"  tone judge parse errors: {len(errors)} (rerun will retry only uncached missing items)")
+    return labels, errors
+
+
+def agreement_sample(labels, n=100, seed=17):
+    rows = [r for r in labels.values()]
+    rng = random.Random(seed)
+    sample = rng.sample(rows, min(n, len(rows)))
+    agree = sum(r["judge_tone_attribution"] == r["keyword_tone_attribution"] for r in sample)
+    return {
+        "n": len(sample),
+        "agree": agree,
+        "agreement_pct": 100 * agree / len(sample) if sample else None,
+        "items": sample,
+    }
+
+
+def human_coding_sample(labels, n=50, seed=23):
+    rows = list(labels.values())
+    rng = random.Random(seed)
+    return rng.sample(rows, min(n, len(rows)))
+
+
+def run(records, out_dir, api_key, ledger_path=config.BUDGET_LEDGER, workers=4, show=print):
+    out_dir = Path(out_dir)
+    tracker = budget.tracker(ledger_path, cap=config.COST_CAP_USD)
+    client = RiverClient(api_key, tracker, prices=current_prices())
+    items = list(iter_tone_items(records))
+    labels, errors = label_texts(client, ledger_path, items, out_dir, workers=workers, show=show)
+    labels_path = out_dir / "tone_judge_labels.jsonl"
+    with labels_path.open("w") as f:
+        for row in sorted(labels.values(), key=lambda r: r["item_key"]):
+            f.write(json.dumps(row) + "\n")
+    agree = agreement_sample(labels)
+    human = human_coding_sample(labels)
+    (out_dir / "judge_agreement_sample.json").write_text(json.dumps(agree, indent=2))
+    with (out_dir / "human_coding_sample.jsonl").open("w") as f:
+        for row in human:
+            f.write(json.dumps(row) + "\n")
+    show(f"Tone judge labels: {len(labels)}; agreement sample {agree['agree']}/{agree['n']} "
+         f"({agree['agreement_pct']:.0f}%); errors {len(errors)}.")
+    return labels, agree, human, errors
+
+
+def load_labels(out_dir):
+    path = Path(out_dir) / "tone_judge_labels.jsonl"
+    rows = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.strip():
+                row = json.loads(line)
+                rows[row["item_key"]] = row
+    return rows
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="results_full")
+    ap.add_argument("--workers", type=int, default=config.WORKERS)
+    args = ap.parse_args()
+    from .analysis import load_records
+    key = os.environ.get("RIVER_API_KEY")
+    if not key:
+        raise SystemExit("Set RIVER_API_KEY first.")
+    run(load_records(args.out), args.out, key, workers=args.workers)

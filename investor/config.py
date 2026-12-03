@@ -67,7 +67,7 @@ def reasoning_effort_for(model):
     return REASONING_EFFORT_BY_MODEL.get(model, REASONING_EFFORT)
 
 # Pilot size.
-N_SELF_THEORY = 5             # Task D repeats per model (main study: 50)
+N_SELF_THEORY = 50            # Task D repeats per model in the full study
 EXTREME_TONES = (-3, 3)       # articles shown side by side in Task C
 
 # Networking.

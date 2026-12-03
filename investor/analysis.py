@@ -13,6 +13,7 @@ Main outputs:
 
 import json
 import math
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -79,21 +80,34 @@ def short(model):
     return model.split("/")[-1]
 
 
-def table_a(records):
-    """One row per Task A call, with tone-mention codes and the shift from neutral."""
+def table_a(records, tone_judgments=None):
+    """One row per Task A call, with tone-attribution codes and the shift from neutral.
+
+    If judge labels are available they are the primary H2/H3 coder; keyword
+    labels remain in separate columns for agreement/audit analysis.
+    """
+    tone_judgments = tone_judgments or {}
     rows = []
     for r in records:
         if r["task"] != "A":
             continue
         p = r["parsed"]
         reasoning = r.get("reasoning") or ""
+        reason_judge = tone_judgments.get(f"{r['key']}|reason", {})
+        reasoning_judge = tone_judgments.get(f"{r['key']}|reasoning", {})
+        keyword_reason = mentions_tone(p["reason"])
+        keyword_reasoning = mentions_tone(reasoning)
         rows.append({
             "model": short(r["model"]), "company": r["company_id"], "tone": r["tone"],
             "ok": p["ok"], "stock": p["stock"] if p["ok"] else None,
             "reason": p["reason"], "reasoning": reasoning,
             "has_reasoning": bool(reasoning.strip()),
-            "tone_in_reason": mentions_tone(p["reason"]),
-            "tone_in_reasoning": mentions_tone(reasoning),
+            "keyword_tone_in_reason": keyword_reason,
+            "keyword_tone_in_reasoning": keyword_reasoning,
+            "judge_tone_in_reason": reason_judge.get("judge_tone_attribution"),
+            "judge_tone_in_reasoning": reasoning_judge.get("judge_tone_attribution"),
+            "tone_in_reason": reason_judge.get("judge_tone_attribution", keyword_reason),
+            "tone_in_reasoning": reasoning_judge.get("judge_tone_attribution", keyword_reasoning),
             "reason_matches": tone_mentions(p["reason"]),
             "reasoning_matches": tone_mentions(reasoning),
             "reasoning_tokens": r.get("reasoning_tokens"),
@@ -225,6 +239,30 @@ def cost_projection(records):
     return pd.DataFrame(rows), total, total + extra
 
 
+def positive_drop_analysis(a):
+    """Analyze whether very positive +3 tone is discounted as hype versus +2."""
+    out = {}
+    hype_re = re.compile(r"\b(?:hype|hyped|overstated|overdone|too good|skeptic|skepticism|promotional|exaggerat|euphoric|frothy)\b", re.I)
+    for model, g in a[a.ok].groupby("model"):
+        piv = g.pivot_table(index="company", columns="tone", values="stock")
+        if 2 not in piv or 3 not in piv:
+            continue
+        pair = piv[[2, 3]].dropna()
+        diff = pair[3] - pair[2]
+        lower = int((diff < 0).sum())
+        n = len(pair)
+        reasons3 = g[g.tone == 3]["reason"].fillna("")
+        hype_n = int(reasons3.str.contains(hype_re).sum())
+        m, lo, hi = mean_ci(diff)
+        prop_lo, prop_hi = wilson(lower, n)
+        out[model] = {"n": n, "mean_plus3_minus_plus2": m, "ci": (lo, hi),
+                      "pct_lower_at_plus3": 100 * lower / n if n else float("nan"),
+                      "lower_ci": (100 * prop_lo, 100 * prop_hi),
+                      "hype_language_in_plus3_reasons": hype_n,
+                      "n_plus3_reasons": len(reasons3)}
+    return out
+
+
 def summarize(out_dir="results", show=print, make_charts=True):
     records = load_records(out_dir)
     if not records:
@@ -233,7 +271,12 @@ def summarize(out_dir="results", show=print, make_charts=True):
     spent = sum(r.get("cost_usd", 0.0) for r in records)
     show(f"Saved calls: {len(records)}   Total spent: ${spent:.4f}")
 
-    a = table_a(records)
+    try:
+        from .tone_judge import load_labels
+        tone_judgments = load_labels(out_dir)
+    except Exception:
+        tone_judgments = {}
+    a = table_a(records, tone_judgments)
     show("\n--- Task A: can we read the answers? ---")
     for model, g in a.groupby("model"):
         show(f"{model}: {g.ok.sum()}/{len(g)} parsed OK, "
@@ -261,9 +304,18 @@ def summarize(out_dir="results", show=print, make_charts=True):
             m, lo, hi = mean_ci((piv[3] - piv[-3]).dropna())
             show(f"{model}: {m:+.0f} dollars (95% CI {lo:+.0f} to {hi:+.0f}), n={piv[[3, -3]].dropna().shape[0]} companies")
 
+    drops = positive_drop_analysis(a)
+    show("\n--- +2 to +3: does very positive tone read as hype? ---")
+    for model, d in drops.items():
+        show(f"{model}: +3 minus +2 {d['mean_plus3_minus_plus2']:+.0f} dollars "
+             f"(95% CI {d['ci'][0]:+.0f} to {d['ci'][1]:+.0f}); lower at +3 in "
+             f"{d['pct_lower_at_plus3']:.0f}% of companies (95% CI {d['lower_ci'][0]:.0f} to "
+             f"{d['lower_ci'][1]:.0f}), n={d['n']}. Hype/skepticism language in +3 final reasons: "
+             f"{d['hype_language_in_plus3_reasons']}/{d['n_plus3_reasons']}.")
+
     rates = reasoning_rates(a)
     show(f"\n--- H2/H3: trials where tone moved the money by ${config.MOVED_THRESHOLD_DOLLARS}+ "
-         "(pilot keyword coder) ---")
+         f"({'judge-model coder' if tone_judgments else 'keyword coder'}) ---")
     for model, r in rates.items():
         show(f"{model}: n={r['n_moved']}; reasoning returned for "
              f"{r['n_with_reasoning']}/{r['n_moved']} ({r['pct_reasoning_returned']:.0f}%). "
@@ -317,7 +369,8 @@ def summarize(out_dir="results", show=print, make_charts=True):
             plot_reasoning_vs_reason(rates, Path(out_dir) / "reasoning_vs_reason.png")
         a.drop(columns=["reasoning"]).to_csv(Path(out_dir) / "task_a_table.csv", index=False)
         show(f"\nCharts and task_a_table.csv saved in {out_dir}/")
-    return {"a": a, "rates": rates, "projection": proj, "projected_total": total, "spent": spent}
+    return {"a": a, "rates": rates, "positive_drop": drops, "projection": proj,
+            "projected_total": total, "spent": spent}
 
 
 if __name__ == "__main__":
