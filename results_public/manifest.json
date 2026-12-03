@@ -1,0 +1,12 @@
+{
+  "store_spend_usd": 4.71923928,
+  "ledger_spend_including_baseline_generation_and_judging_usd": 2.00926927,
+  "total_river_spend_usd": 6.72850855,
+  "cost_cap_usd": 22.0,
+  "n_calls": 12900,
+  "models": [
+    "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+    "deepseek-ai/DeepSeek-V4.1-Flash"
+  ],
+  "companies": 400
+}

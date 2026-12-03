@@ -1,0 +1,74 @@
+{
+  "rows": [
+    {
+      "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "task": "A",
+      "rehearsal_calls": 140,
+      "avg_cost_per_call": 0.00028479600000000003,
+      "projected_final_calls": 2800,
+      "projected_cost_usd": 0.7974288
+    },
+    {
+      "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "task": "B",
+      "rehearsal_calls": 139,
+      "avg_cost_per_call": 0.0004778555395683453,
+      "projected_final_calls": 2800,
+      "projected_cost_usd": 1.3379955107913668
+    },
+    {
+      "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "task": "C",
+      "rehearsal_calls": 38,
+      "avg_cost_per_call": 0.0015558505263157895,
+      "projected_final_calls": 800,
+      "projected_cost_usd": 1.2446804210526317
+    },
+    {
+      "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "task": "D",
+      "rehearsal_calls": 50,
+      "avg_cost_per_call": 0.0004740312,
+      "projected_final_calls": 50,
+      "projected_cost_usd": 0.02370156
+    },
+    {
+      "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+      "task": "A",
+      "rehearsal_calls": 140,
+      "avg_cost_per_call": 0.0002172942857142857,
+      "projected_final_calls": 2800,
+      "projected_cost_usd": 0.608424
+    },
+    {
+      "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+      "task": "B",
+      "rehearsal_calls": 140,
+      "avg_cost_per_call": 0.00018127071428571427,
+      "projected_final_calls": 2800,
+      "projected_cost_usd": 0.507558
+    },
+    {
+      "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+      "task": "C",
+      "rehearsal_calls": 40,
+      "avg_cost_per_call": 0.00037579125,
+      "projected_final_calls": 800,
+      "projected_cost_usd": 0.30063300000000004
+    },
+    {
+      "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+      "task": "D",
+      "rehearsal_calls": 50,
+      "avg_cost_per_call": 0.000165879,
+      "projected_final_calls": 50,
+      "projected_cost_usd": 0.00829395
+    }
+  ],
+  "projected_store_cost_usd": 4.828715241843998,
+  "ledger_before_study_usd": 1.44656947,
+  "postprocess_reserve_usd": 1.0,
+  "projected_total_usd": 7.275284711843998,
+  "cap_usd": 22.0,
+  "within_cap": true
+}
