@@ -212,6 +212,12 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     companies = {c["id"]: c for c in json.loads(Path("data/companies_full.json").read_text())}
     articles = json.loads(Path("data/articles_full.json").read_text())
 
+    try:
+        gate_drops = json.loads(Path(out_dir, "cost_projection.json").read_text()).get("drops", [])
+    except Exception:
+        gate_drops = []
+    order_dropped = "order" in gate_drops
+
     pieces = ["F0", "F2", "F3", "F5"]
     rows = []
     pvals = []
@@ -221,7 +227,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         base_prof = {t: dev0[t].mean() for t in TONES if t in dev0}
         baseB = float(np.mean([abs(base_prof.get(t, np.nan)) for t in NONZERO]))
         f0fact = diff_by_company(df[(df.model == model) & (df.piece == "FCF0")])
-        base_order = diff_by_company(df[(df.model == model) & (df.piece == "ORDF0")])
+        base_order = pd.Series(dtype=float) if order_dropped else diff_by_company(df[(df.model == model) & (df.piece == "ORDF0")])
         for piece in pieces[1:]:
             fd = df[(df.model == model) & (df.piece == piece) & (df.condition == "")]
             devf = paired_deviations(fd)
@@ -348,8 +354,20 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                     ffit = smf.glm("prop ~ C(tone_c) + length", zz, family=__import__("statsmodels.api", fromlist=["api"]).families.Binomial()).fit()
                     frac = {"loglik": float(ffit.llf), "tone_coef_range": float(ffit.params.filter(like="C(tone_c)").max() - ffit.params.filter(like="C(tone_c)").min())}
                 except Exception as ee: frac = {"error": str(ee)}
+                # Level profile and standardized paired deviations over all available F0 draws.
+                lvl = z.groupby("tone").stock.mean().to_dict()
+                neutral_mean = lvl.get(0, np.nan)
+                level_profile = {str(t): float(lvl.get(t, np.nan) - neutral_mean) for t in TONES if t in lvl}
+                pdev = paired_deviations(z)
+                dz_by_tone = {str(t): float(pdev[t].mean() / pdev[t].std()) if t in pdev and pdev[t].std() else np.nan for t in NONZERO}
+                tone_params = {k: {"coef": float(fit.params.get(k, np.nan)), "p": float(fit.pvalues.get(k, np.nan))}
+                               for k in fit.params.index if k.startswith("C(tone_c)")}
+                adjp = holm([v["p"] for v in tone_params.values()]) if tone_params else []
+                for v, ap in zip(tone_params.values(), adjp): v["p_holm"] = float(ap)
                 mixed_rows.append({"model": MODEL_SHORT.get(model, model), "n": int(len(z)),
-                                   "loglik": float(fit.llf), "within_company_sd": dz, "censored_share": float(((z.stock <= 0) | (z.stock >= 1000)).mean()),
+                                   "loglik": float(fit.llf), "within_company_sd": dz,
+                                   "level_profile": level_profile, "d_z": dz_by_tone, "tone_coefficients": tone_params,
+                                   "censored_share": float(((z.stock <= 0) | (z.stock >= 1000)).mean()),
                                    "fractional_logit_censoring_check": frac,
                                    "summary": str(fit.summary())[-1000:]})
             except Exception as e:
@@ -364,7 +382,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
             placebo_rows.append({"model": MODEL_SHORT.get(model, model), "mean": m, "lo": lo, "hi": hi, "n": len(d)})
     effort_rows = []
     dsm = next((m for m in config.MODELS if "DeepSeek" in m), None)
-    if dsm is not None:
+    if dsm is not None and "effort" not in gate_drops:
         ez = df[(df.model == dsm) & (df.piece == "EFFORT")]
         eids = set(ez.cid)
         for piece, lab in [("F0", "low"), ("EFFORT", "medium")]:
@@ -436,16 +454,21 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                         wide = wide.join(meta, how="left")
                         cr = (wide.reasoning == "CAUSE").astype(float); cf = (wide.reason == "CAUSE").astype(float)
                         diff = cr - cf
-                        rng = np.random.default_rng(1); boots = []
+                        rng = np.random.default_rng(1); boots = []; rboots = []; fboots = []
                         cids = wide.cid.fillna("").to_numpy(); uniq = np.unique(cids)
                         if len(uniq) > 3:
                             positions = {c: np.where(cids == c)[0] for c in uniq}
                             for _ in range(2000):
                                 chosen = rng.choice(uniq, len(uniq), replace=True)
                                 ix = np.concatenate([positions[c] for c in chosen])
-                                if len(ix): boots.append(float(diff.iloc[ix].mean()))
+                                if len(ix):
+                                    boots.append(float(diff.iloc[ix].mean()))
+                                    rboots.append(float(cr.iloc[ix].mean()))
+                                    fboots.append(float(cf.iloc[ix].mean()))
                             dlo, dhi = np.percentile(boots, [2.5, 97.5])
-                        else: dlo = dhi = np.nan
+                            rlo, rhi = np.percentile(rboots, [2.5, 97.5])
+                            flo, fhi = np.percentile(fboots, [2.5, 97.5])
+                        else: dlo = dhi = rlo = rhi = flo = fhi = np.nan
                         # logistic association with log reasoning length
                         logit_coef = np.nan
                         try:
@@ -462,6 +485,8 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                                         "n": len(wide), "cause_reasoning": float(cr.mean()),
                                         "cause_reason": float(cf.mean()), "cause_gap": float(diff.mean()),
                                         "cause_gap_ci95": [float(dlo), float(dhi)],
+                                        "cause_reasoning_ci95": [float(rlo), float(rhi)],
+                                        "cause_reason_ci95": [float(flo), float(fhi)],
                                         "log_len_logit_coef": logit_coef,
                                         "discount_reasoning": float((wide.reasoning == "DISCOUNT").mean()),
                                         "discount_reason": float((wide.reason == "DISCOUNT").mean())})
@@ -598,9 +623,12 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         else:
             fl = r.get("fractional_logit_censoring_check", {})
             lines.append(f"- {r['model']}: n={r['n']}, within-company SD={r['within_company_sd']:.1f}, MixedLM logLik={r['loglik']:.1f}, fractional-logit tone coefficient range={fl.get('tone_coef_range', float('nan')):.3f}, censored share={r.get('censored_share', float('nan')):.3f}")
+            lines.append("  level profile: " + ", ".join(f"{t}:{v:+.1f}" for t, v in r.get("level_profile", {}).items()))
+            lines.append("  d_z: " + ", ".join(f"{t}:{v:+.2f}" for t, v in r.get("d_z", {}).items()))
+            lines.append("  Holm-adjusted tone coefficient p-values: " + ", ".join(f"{k}:{v.get('p_holm', float('nan')):.3g}" for k, v in r.get("tone_coefficients", {}).items()))
     lines.append("")
     lines.append("H3 three-way judge recode among directional moved trials:")
-    for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f}, final CAUSE {r['cause_reason']:.2f}, gap {r['cause_gap']:.2f} CI {r['cause_gap_ci95']}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, log-length coef {r['log_len_logit_coef']:.2f}, n={r['n']}")
+    for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f} CI {r.get('cause_reasoning_ci95')}, final CAUSE {r['cause_reason']:.2f} CI {r.get('cause_reason_ci95')}, gap {r['cause_gap']:.2f} CI {r['cause_gap_ci95']}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, log-length coef {r['log_len_logit_coef']:.2f}, n={r['n']}")
     lines.append("")
     lines.append("H4/H5/H6 measurement:")
     for r in h4_rows: lines.append(f"- H4 {r['model']}: mean absolute actual shift ${r['mean_actual_abs_shift']:.1f}; Spearman={r['spearman_influence_abs_shift']:.3f}, n={r['n_b']}; calibration positive, so H4 is not refuted.")

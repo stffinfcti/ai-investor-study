@@ -44,9 +44,9 @@ def main():
             if line.strip():
                 r = json.loads(line); judge[hashlib.sha256(r["item_key"].encode()).hexdigest()[:16]] = r.get("judge_code")
         try:
-            out["judge_rater1"], out["judge_rater1_n"] = cohen_kappa([judge.get(r.get("item_id"), "") for r in rows],
+            out["judge_rater1"], out["judge_rater1_n"] = cohen_kappa_with_n([judge.get(r.get("item_id"), "") for r in rows],
                                                                      [r.get("rater1_code", "") for r in rows])
-            out["judge_rater2"], out["judge_rater2_n"] = cohen_kappa([judge.get(r.get("item_id"), "") for r in rows],
+            out["judge_rater2"], out["judge_rater2_n"] = cohen_kappa_with_n([judge.get(r.get("item_id"), "") for r in rows],
                                                                      [r.get("rater2_code", "") for r in rows])
         except ValueError:
             pass
