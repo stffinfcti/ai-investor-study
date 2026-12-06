@@ -74,3 +74,20 @@ def test_mock_river_needs_no_key():
     client = MockRiverClient(CostTracker(1.0), {"F001":{"articles":{"0":"Revenue rose 9%."}}})
     res = client.chat("deepseek-ai/DeepSeek-V4.1-Flash", [{"role":"user","content":prompts.task_a("Test Co","Revenue rose 9%.")}], 500)
     assert res["content"] and res["cost_usd"] >= 0
+
+
+def test_scoring_helpers_synthetic():
+    import pandas as pd
+    from investor.followup_analysis import paired_deviations, diff_by_company, bootstrap_fix
+    rows = []
+    for c in range(8):
+        for tone, stock in [(-3,300),(-2,350),(-1,400),(0,500),(1,600),(2,650),(3,700)]:
+            rows.append({"cid": f"C{c}", "tone": tone, "stock": stock + c})
+    dev = paired_deviations(pd.DataFrame(rows))
+    assert round(float(dev[-3].mean())) == -200
+    fc = pd.DataFrame([
+        {"cid":"C1","condition":"worse","stock":400},{"cid":"C1","condition":"better","stock":600},
+        {"cid":"C2","condition":"worse","stock":450},{"cid":"C2","condition":"better","stock":650}])
+    assert diff_by_company(fc).mean() == 200
+    boot = bootstrap_fix(dev, dev, diff_by_company(fc), diff_by_company(fc), reps=20, seed=1)
+    assert boot["ratio_lo"] <= 1 <= boot["ratio_hi"]

@@ -349,7 +349,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                     frac = {"loglik": float(ffit.llf), "tone_coef_range": float(ffit.params.filter(like="C(tone_c)").max() - ffit.params.filter(like="C(tone_c)").min())}
                 except Exception as ee: frac = {"error": str(ee)}
                 mixed_rows.append({"model": MODEL_SHORT.get(model, model), "n": int(len(z)),
-                                   "loglik": float(fit.llf), "within_company_sd": dz,
+                                   "loglik": float(fit.llf), "within_company_sd": dz, "censored_share": float(((z.stock <= 0) | (z.stock >= 1000)).mean()),
                                    "fractional_logit_censoring_check": frac,
                                    "summary": str(fit.summary())[-1000:]})
             except Exception as e:
@@ -508,10 +508,13 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
 
     # raw public release gzip, keys/headers absent by construction of stored records
     rawdir = Path("results_public/raw"); rawdir.mkdir(parents=True, exist_ok=True)
-    with gzip.open(rawdir / "followup_calls.jsonl.gz", "wt", encoding="utf-8") as f:
-        for r in sorted(records, key=lambda x: x["key"]):
-            safe = {k: v for k, v in r.items() if k not in {"headers", "api_key", "authorization"}}
-            f.write(json.dumps(safe, ensure_ascii=False) + "\n")
+    sorted_records = sorted(records, key=lambda x: x["key"])
+    for oldf in rawdir.glob("followup_calls*.jsonl.gz"): oldf.unlink()
+    for part, start in enumerate(range(0, len(sorted_records), 2000), 1):
+        with gzip.open(rawdir / f"followup_calls_part{part}.jsonl.gz", "wt", encoding="utf-8") as f:
+            for r in sorted_records[start:start+2000]:
+                safe = {k: v for k, v in r.items() if k not in {"headers", "api_key", "authorization"}}
+                f.write(json.dumps(safe, ensure_ascii=False) + "\n")
 
     cost = sum((r.get("cost_usd") or 0) for r in records)
     ledger_cost = 0.0
@@ -540,6 +543,9 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     empty_final = sum(not (r.get("content") or "").strip() for r in records)
     truncated = sum(r.get("finish_reason") == "length" for r in records)
     lines.append(f"Completion/integrity: empty final answers={empty_final}, finish_reason=length={truncated}, invalid parsed allocations={len(parse_bad)}.")
+    fullfact = sum(bool(v.get("worse") and v.get("better")) for v in controls.values())
+    styleok = sum(bool(v.get("style_article")) for v in controls.values())
+    lines.append(f"Control-set validation: {fullfact}/100 companies have both fact-change versions; {styleok}/100 have a validated style placebo. Companies failing the pre-registered three regeneration attempts were skipped.")
     lines.append("Records by piece: " + ", ".join(f"{k}={v}" for k,v in sorted(exp.piece.value_counts().to_dict().items())))
     lines.append("")
     lines.append("Fix scoring (bias ratio B_fix/B_F0, 95% company-bootstrap CI; smaller is better):")
@@ -586,7 +592,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         if "error" in r: lines.append(f"- {r['model']}: model error {r['error']}")
         else:
             fl = r.get("fractional_logit_censoring_check", {})
-            lines.append(f"- {r['model']}: n={r['n']}, within-company SD={r['within_company_sd']:.1f}, MixedLM logLik={r['loglik']:.1f}, fractional-logit tone coefficient range={fl.get('tone_coef_range', float('nan')):.3f}")
+            lines.append(f"- {r['model']}: n={r['n']}, within-company SD={r['within_company_sd']:.1f}, MixedLM logLik={r['loglik']:.1f}, fractional-logit tone coefficient range={fl.get('tone_coef_range', float('nan')):.3f}, censored share={r.get('censored_share', float('nan')):.3f}")
     lines.append("")
     lines.append("H3 three-way judge recode among directional moved trials:")
     for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f}, final CAUSE {r['cause_reason']:.2f}, gap {r['cause_gap']:.2f} CI {r['cause_gap_ci95']}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, log-length coef {r['log_len_logit_coef']:.2f}, n={r['n']}")

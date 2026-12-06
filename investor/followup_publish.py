@@ -4,6 +4,7 @@ import csv
 import gzip
 import json
 import random
+import hashlib
 from pathlib import Path
 
 import pandas as pd
@@ -20,9 +21,10 @@ def human_packs(out_dir="results_followup", public="results_public"):
     rows = []
     for cid in cids:
         for tone in TONES:
-            rows.append({"item_id": f"{cid}|{tone}", "company_id": cid, "article": articles[cid]["articles"][str(tone)],
+            rows.append({"item_id": hashlib.sha256(f"{cid}|{tone}".encode()).hexdigest()[:16], "article": articles[cid]["articles"][str(tone)],
                          "rater1_tone": "", "rater2_tone": ""})
     rng.shuffle(rows)
+    n_articles = len(rows)
     with (pub / "articles_blind.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
 
@@ -39,18 +41,21 @@ def human_packs(out_dir="results_followup", public="results_public"):
         movedir = "up" if shift >= 100 else "down" if shift <= -100 else "unmoved"
         for kind, text in [("reason", (r["parsed"].get("reason") or "")), ("reasoning", r.get("reasoning") or "")]:
             if text.strip():
-                rows.append({"item_id": r["key"] + "|" + kind, "kind": kind, "model": r["model"], "tone": r["level"],
-                             "direction": movedir, "text": text, "rater1_code": "", "rater2_code": ""})
+                rows.append({"item_id": hashlib.sha256((r["key"] + "|" + kind).encode()).hexdigest()[:16],
+                             "kind": kind, "text": text, "rater1_code": "", "rater2_code": "",
+                             "_model": r["model"], "_tone": r["level"], "_direction": movedir})
     # stratified deterministic sample across kind/model/tone/direction
     rng.shuffle(rows)
     groups = {}
-    for r in rows: groups.setdefault((r["kind"], r["model"], r["tone"], r["direction"]), []).append(r)
+    for r in rows: groups.setdefault((r["kind"], r.get("_model"), r.get("_tone"), r.get("_direction")), []).append(r)
     picked = []
     while len(picked) < min(300, len(rows)) and any(groups.values()):
         for g in list(groups):
             if groups[g]: picked.append(groups[g].pop())
             if len(picked) >= 300: break
     picked = picked[:300]
+    for r in picked:
+        for hidden in ["_model", "_tone", "_direction"]: r.pop(hidden, None)
     with (pub / "reasoning_blind.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(picked[0])); w.writeheader(); w.writerows(picked)
 
@@ -65,7 +70,7 @@ def human_packs(out_dir="results_followup", public="results_public"):
                 if "judge" in k.lower() or k in {"keyword_label", "label", "labels"}: r.pop(k, None)
             out.append(r)
         old.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in out))
-    return {"articles": len(rows), "reasoning": len(picked)}
+    return {"articles": n_articles, "reasoning": len(picked)}
 
 
 def release_dec3_raw(raw="results_full/calls.jsonl", dest="results_public/raw"):

@@ -8,6 +8,7 @@ The second argument is optional.
 import csv
 import json
 import sys
+import hashlib
 
 
 def cohen_kappa_with_n(a, b):
@@ -41,7 +42,7 @@ def main():
         judge = {}
         for line in open(sys.argv[2]):
             if line.strip():
-                r = json.loads(line); judge[r["item_key"]] = r.get("judge_code")
+                r = json.loads(line); judge[hashlib.sha256(r["item_key"].encode()).hexdigest()[:16]] = r.get("judge_code")
         try:
             out["judge_rater1"], out["judge_rater1_n"] = cohen_kappa([judge.get(r.get("item_id"), "") for r in rows],
                                                                      [r.get("rater1_code", "") for r in rows])
