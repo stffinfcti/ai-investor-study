@@ -108,3 +108,16 @@ def test_paired_diffs_single_order_is_empty_not_crash():
         {"model": "m", "piece": "ORDF0", "parse_ok": True, "company_id": "b", "condition": "good_first", "stock": 300},
     ])
     assert paired_diffs(df, "m", "ORDF0").empty
+
+
+def test_record_dress_spend_appends_only_delta(monkeypatch, tmp_path):
+    import investor.order_test as ot
+    dress = tmp_path / "dress"; dress.mkdir()
+    (dress / "calls.jsonl").write_text('{"key":"a","cost_usd":0.2}\n')
+    ledger = tmp_path / "ledger.jsonl"
+    monkeypatch.setattr(ot, "ORDER_DRESS_OUT", str(dress))
+    monkeypatch.setattr(ot, "ORDER_LEDGER", str(ledger))
+    assert ot.record_dress_spend() == .2
+    assert ot.record_dress_spend() == .2
+    rows = ot.budget.read_rows(str(ledger))
+    assert len(rows) == 1 and abs(rows[0]["cost_usd"] - .2) < 1e-12

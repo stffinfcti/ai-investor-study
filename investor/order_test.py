@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config, prompts
+from . import budget, config, prompts
 from .followup import (RUN_CAP_USD, Store, load_inputs, order_article,
                        parse_allocation_last, parse_allocation, run_jobs, sample_ids)
 
@@ -50,6 +50,22 @@ def run_stage(api_key, n=None, workers=32, show=print):
         result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=out_dir, workers=workers,
                           ledger_path=ORDER_LEDGER, show=show, include_selfreport=False, cap_usd=ORDER_CAP_USD)
     return result
+
+
+def record_dress_spend():
+    """Move successful dress-store spend into the cross-store add-on ledger once.
+
+    The full run uses a disjoint store, so its CostTracker sees rehearsal cost
+    through ORDER_LEDGER while counting full-run records through ORDER_OUT.
+    """
+    dress_cost = Store(ORDER_DRESS_OUT).total_cost()
+    recorded = sum(row.get("cost_usd", 0.0) for row in budget.read_rows(ORDER_LEDGER)
+                   if row.get("phase") == "order_dress")
+    delta = dress_cost - recorded
+    if delta > 1e-12:
+        budget.append(path=ORDER_LEDGER, phase="order_dress", cost_usd=delta,
+                      note="successful rehearsal calls archived from the isolated dress store")
+    return dress_cost
 
 
 def load_rows(out_dir=ORDER_OUT):
@@ -264,6 +280,7 @@ def main():
     if not key: raise SystemExit("RIVER_API_KEY missing")
     if args.stage == "dress":
         result = run_stage(key, n=10, workers=args.workers)
+        record_dress_spend()
         proj = measured_projection(load_rows(ORDER_DRESS_OUT), 10)
         Path(ORDER_OUT).mkdir(exist_ok=True); Path(ORDER_OUT, "cost_projection.json").write_text(json.dumps(proj, indent=2))
         print(json.dumps({"errors": len(result["errors"]), "projection": proj}, indent=2))
