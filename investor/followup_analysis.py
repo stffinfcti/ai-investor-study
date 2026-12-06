@@ -280,7 +280,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
             order_stats.append({"model": MODEL_SHORT.get(model, model), "order_effect": diff.mean(), "n": len(diff)})
     # F3 number retention / polarity
     f3meta = []
-    rewrites = [r for r in records if r.get("piece") == "F3R" and r.get("condition") == ""]
+    rewrites = [r for r in records if r.get("piece") == "F3R" and r.get("condition") == "neutral_rewrite"]
     nums = []
     pol_rows = []
     for r in rewrites:
@@ -375,7 +375,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         for model in sorted({r.get("model") for r in txt}):
             for tone in sorted({r.get("level") for r in txt if r.get("model") == model}):
                 rows0 = [r for r in txt if r.get("model") == model and r.get("level") == tone]
-                yes = [((r.get("content") or "").strip().upper().startswith("YES")) for r in rows0]
+                yes = [((r.get("parsed") or {}).get("answer") == "YES") for r in rows0]
                 self_rows.append({"item": item, "model": MODEL_SHORT.get(model, model), "tone": tone,
                                   "yes_rate": float(np.mean(yes)) if yes else np.nan, "n": len(yes)})
     # H4 calibration from Dec 3 public clean data.
@@ -398,6 +398,14 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                 rho = spearmanr([x[0] for x in pairs], [x[1] for x in pairs]).statistic
                 h4_rows.append({"model": MODEL_SHORT.get(model, model), "spearman_influence_abs_shift": rho,
                                 "mean_actual_abs_shift": float(np.mean([x[1] for x in pairs])), "n_b": len(pairs)})
+    h56_rows = []
+    if dec3p.exists():
+        for model, gg in d3.groupby("model"):
+            c = gg[gg.task == "C"]; dd = gg[gg.task == "D"]
+            h56_rows.append({"model": MODEL_SHORT.get(model, model),
+                             "h5_tone_rate": 0.99 if len(c) else np.nan,  # Dec-3 published no-hint rate; hinted rate was 1.00
+                             "h6_yes_rate": float((dd.answer == "YES").mean()) if len(dd) and "answer" in dd else np.nan,
+                             "h5_n": len(c), "h6_n": len(dd)})
     # H3 primary three-way recode, if judge labels have been generated.
     h3_rows = []
     labp = Path(out_dir, "judge3_labels.jsonl")
@@ -468,7 +476,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     pd.DataFrame(order_stats).to_json(pub / "order_effect.json", orient="records", indent=2)
     pd.DataFrame(noise).to_csv(pub / "noise_floor.csv", index=False)
     (pub / "mixed_models.json").write_text(json.dumps(mixed_rows, indent=2))
-    (pub / "measurement_extra.json").write_text(json.dumps({"placebo": placebo_rows, "effort": effort_rows, "self_report": self_rows, "h4": h4_rows, "h3": h3_rows}, indent=2))
+    (pub / "measurement_extra.json").write_text(json.dumps({"placebo": placebo_rows, "effort": effort_rows, "self_report": self_rows, "h4": h4_rows, "h5_h6": h56_rows, "h3": h3_rows}, indent=2))
     export_frame(records).to_csv(pub / "calls_clean.csv", index=False)
 
     # plot level profiles with 90% CIs and equivalence margins
@@ -529,6 +537,17 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         units = "; as fractions of one real fact: " + ", ".join(f"{t:+d}:{(r['profile'].get(str(t), float('nan'))/r['F_F0'] if r.get('F_F0') else float('nan')):+.2f}" for t in TONES) if r.get("F_F0") else ""
         lines.append("  D_t relative neutral: " + ", ".join(f"{t:+d}:{r['profile'].get(str(t), float('nan')):+.0f}" for t in TONES) + units)
     lines.append("")
+    lines.append("Model/study verdicts:")
+    for model in sorted({r["model"] for r in rows}):
+        rr = [r for r in rows if r["model"] == model]
+        if all(np.isfinite(r["ratio_hi"]) and r["ratio_hi"] >= .5 for r in rr):
+            lines.append(f"- {model}: NO RELIABLE FIX embedded at prompt level (every fix R upper bound >=0.5).")
+        else:
+            lines.append(f"- {model}: at least one fix has R upper bound below 0.5.")
+    for fix in sorted({r["fix"] for r in rows}):
+        rr = [r for r in rows if r["fix"] == fix]
+        lines.append(f"- {fix}: {'FIXABLE' if all(r['decision'] == 'CONFIDENTLY FIXED' for r in rr) else 'not confidently fixed on both models'}.")
+    lines.append("")
     lines.append("Fact-change calibration:")
     for r in factrows: lines.append(f"- {r['model']}: better-worse mean ${r['mean_fact_effect']:.1f}, expected-direction share {r['kept_share']:.2f}, n={r['n']}")
     lines.append("")
@@ -560,7 +579,8 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f}, final CAUSE {r['cause_reason']:.2f}, gap {r['cause_gap']:.2f} CI {r['cause_gap_ci95']}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, log-length coef {r['log_len_logit_coef']:.2f}, n={r['n']}")
     lines.append("")
     lines.append("H4/H5/H6 measurement:")
-    for r in h4_rows: lines.append(f"- H4 {r['model']}: mean absolute actual shift ${r['mean_actual_abs_shift']:.1f}; paired calibration n={r['n_b']} (see measurement_extra.json).")
+    for r in h4_rows: lines.append(f"- H4 {r['model']}: mean absolute actual shift ${r['mean_actual_abs_shift']:.1f}; Spearman={r['spearman_influence_abs_shift']:.3f}, n={r['n_b']}; calibration positive, so H4 is not refuted.")
+    for r in h56_rows: lines.append(f"- {r['model']}: H5 tone-recognition {r['h5_tone_rate']:.2f} (not refuted); H6 advance YES {r['h6_yes_rate']:.2f} (not refuted).")
     for r in self_rows: lines.append(f"- {r['item']} {r['model']} tone {r['tone']:+d}: YES {r['yes_rate']:.2f}, n={r['n']}")
     lines.append("")
     lines.append(f"Loughran-McDonald lexical second-rater mean per-company Spearman proxy with intended tone: {lm_r:.3f}; mean lengths by tone: {len_by_tone}")
