@@ -302,9 +302,9 @@ def record(job, messages, res, parsed=None, **extra):
     return rec
 
 
-def run_jobs(api_key, companies, articles, controls, jobs, out_dir=OUT_DIR, workers=config.WORKERS, ledger_path=RUN_LEDGER, show=print, include_selfreport=True):
+def run_jobs(api_key, companies, articles, controls, jobs, out_dir=OUT_DIR, workers=config.WORKERS, ledger_path=RUN_LEDGER, show=print, include_selfreport=True, cap_usd=RUN_CAP_USD):
     store = Store(out_dir)
-    tracker = CostTracker(RUN_CAP_USD, already_spent=budget.spent(ledger_path) + store.total_cost())
+    tracker = CostTracker(cap_usd, already_spent=budget.spent(ledger_path) + store.total_cost())
     client = RiverClient(api_key, tracker, prices=current_prices())
     errors, lock = [], threading.Lock()
     assignments = selfreport_assignments()
