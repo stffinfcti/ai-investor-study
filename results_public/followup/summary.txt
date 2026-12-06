@@ -151,5 +151,5 @@ Study verdicts (fixable only if confidently fixed on both models):
   informed_warning: NOT CONFIDENTLY FIXED
   neutral_rewrite: NOT CONFIDENTLY FIXED
 
-ORDF3R rewrite validation: every fact-sheet number retained in 100.0% of rewrites; original fact order retained in 16.0% (exploratory).
+ORDF3R rewrite validation: every fact-sheet number retained in 100.0% of rewrites; input fact order retained in 48.1% (exploratory).
 Deviation logged: criterion 3 is applied as pre-registered even when the F0 order-effect CI includes zero; the prior implementation incorrectly treated that case as automatic failure.

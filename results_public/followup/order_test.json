@@ -220,7 +220,7 @@
   "rewrite_validation": {
     "rewrite_count": 376,
     "number_retention_share": 1.0,
-    "keeps_original_fact_order_share": 0.1595744680851064,
+    "keeps_input_fact_order_share": 0.48138297872340424,
     "note": "fact-order retention is exploratory; rewrites often legitimately convert prose to bullets"
   },
   "study_verdict": {
