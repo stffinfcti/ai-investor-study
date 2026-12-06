@@ -19,11 +19,15 @@ def test_order_jobs_cover_2000_paid_calls_and_resume_keys():
 
 
 def test_measured_projection_scales_dress_cost():
-    rows = [{"piece": "ORDF0", "cost_usd": .01}] * 20
+    rows = [{"piece": "ORDF0", "cost_usd": .001}] * 200
     got = measured_projection(rows, 10)
     assert abs(got["dress_spend_usd"] - .2) < 1e-12
     assert abs(got["projected_full_usd"] - 2.0) < 1e-12
     assert got["within_projection_cap"] is False
+
+    incomplete = measured_projection(rows[:-1], 10)
+    assert incomplete["dress_complete"] is False
+    assert incomplete["within_projection_cap"] is False
 
 
 def test_paired_diffs_and_ci():

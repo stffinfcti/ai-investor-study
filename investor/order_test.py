@@ -14,6 +14,7 @@ ORDER_PROJECTION_CAP_USD = 1.00
 PRIOR_RIVER_SPEND_USD = 22.72825533
 ORDER_LEDGER = "work/order_ledger.jsonl"
 ORDER_OUT = "results_order"
+ORDER_DRESS_OUT = "work/order_dress_store"
 ORDERS = ["good_first", "bad_first"]
 PIECES = {"F0": "facts_first", "F2": "facts_first", "F3": "neutral_rewrite", "F5": "informed"}
 CONDITIONS = {"F0": "baseline", "F2": "facts_first", "F3": "neutral_rewrite", "F5": "informed"}
@@ -42,16 +43,17 @@ def run_stage(api_key, n=None, workers=32, show=print):
     companies, articles = load_inputs()
     cids = order_ids()[:n] if n else order_ids()
     jobs = build_order_jobs(companies, cids)
-    result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=ORDER_OUT, workers=workers,
+    out_dir = ORDER_DRESS_OUT if n else ORDER_OUT
+    result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=out_dir, workers=workers,
                       ledger_path=ORDER_LEDGER, show=show, include_selfreport=False, cap_usd=ORDER_CAP_USD)
     if result["errors"]:
-        result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=ORDER_OUT, workers=workers,
+        result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=out_dir, workers=workers,
                           ledger_path=ORDER_LEDGER, show=show, include_selfreport=False, cap_usd=ORDER_CAP_USD)
     return result
 
 
-def load_rows():
-    store = Store(ORDER_OUT)
+def load_rows(out_dir=ORDER_OUT):
+    store = Store(out_dir)
     return list(store.records.values())
 
 
@@ -69,13 +71,17 @@ def measured_projection(rows, n_rehearsed=10):
     valid = df[df.piece.isin(["ORDF0", "ORDF2", "ORDF3R", "ORDF3", "ORDF5"])]
     spent = float(valid.cost_usd.sum()) if len(valid) else 0.0
     calls = len(valid)
-    # Scale measured dress cost per company to all 100 companies.
+    expected_calls = n_rehearsed * 2 * 2 * 5
+    complete = calls == expected_calls
+    # Scale only a complete, isolated rehearsal. Missing calls would understate
+    # the projection; mixed full-run rows would inflate it.
     projected = spent * (100.0 / n_rehearsed) if n_rehearsed else np.inf
     projected_addon = spent + projected
-    return {"dress_companies": n_rehearsed, "dress_calls": calls, "dress_spend_usd": spent,
+    return {"dress_companies": n_rehearsed, "dress_calls": calls, "expected_dress_calls": expected_calls,
+            "dress_complete": complete, "dress_spend_usd": spent,
             "avg_cost_per_call_usd": spent / calls if calls else None,
             "projected_full_usd": projected, "projected_addon_total_usd": projected_addon,
-            "within_projection_cap": projected_addon <= ORDER_PROJECTION_CAP_USD}
+            "within_projection_cap": complete and projected_addon <= ORDER_PROJECTION_CAP_USD}
 
 
 def paired_diffs(df, model, piece):
@@ -240,7 +246,7 @@ def main():
     if not key: raise SystemExit("RIVER_API_KEY missing")
     if args.stage == "dress":
         result = run_stage(key, n=10, workers=args.workers)
-        proj = measured_projection(load_rows(), 10)
+        proj = measured_projection(load_rows(ORDER_DRESS_OUT), 10)
         Path(ORDER_OUT).mkdir(exist_ok=True); Path(ORDER_OUT, "cost_projection.json").write_text(json.dumps(proj, indent=2))
         print(json.dumps({"errors": len(result["errors"]), "projection": proj}, indent=2))
         if not proj["within_projection_cap"]: raise SystemExit("projection exceeds $1.00; full run stopped")
