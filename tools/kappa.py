@@ -12,8 +12,19 @@ import hashlib
 import argparse
 
 
+def norm_label(x):
+    x = (x or "").strip()
+    if x.lower() in {"", "nan", "na", "n/a", "none"}: return ""
+    try:
+        v = float(x)
+        if v != v: return ""
+        return str(int(v)) if v.is_integer() else str(v)
+    except ValueError:
+        return x
+
+
 def cohen_kappa_with_n(a, b):
-    pairs = [(x, y) for x, y in zip(a, b) if x and y]
+    pairs = [(x, y) for x, y in ((norm_label(x), norm_label(y)) for x, y in zip(a, b)) if x and y]
     if not pairs:
         raise ValueError("no overlapping nonempty labels")
     a, b = map(list, zip(*pairs))
@@ -26,7 +37,7 @@ def cohen_kappa_with_n(a, b):
 
 
 def linearly_weighted_kappa_with_n(a, b):
-    pairs = [(x, y) for x, y in zip(a, b) if x and y]
+    pairs = [(x, y) for x, y in ((norm_label(x), norm_label(y)) for x, y in zip(a, b)) if x and y]
     if not pairs:
         raise ValueError("no overlapping nonempty labels")
     try:

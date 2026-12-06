@@ -104,3 +104,9 @@ def test_linearly_weighted_kappa_synthetic():
     assert perfect == 1.0 and n == 3
     far, _ = linearly_weighted_kappa_with_n(["-3","3"],["3","-3"])
     assert far < 0
+
+
+def test_kappa_numeric_tone_normalization():
+    from tools.kappa import cohen_kappa, linearly_weighted_kappa_with_n
+    assert cohen_kappa(["+3","3","NaN"],["3","+3","3"]) == 1.0
+    assert linearly_weighted_kappa_with_n(["+3","NaN"],["3","+3"])[1] == 1
