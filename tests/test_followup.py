@@ -96,3 +96,11 @@ def test_scoring_helpers_synthetic():
 def test_fact_rewrite_numbers_ignore_required_direction_reordering():
     from investor.followup import nums
     assert nums("Operating margin improved to 11% from 8% a year earlier.") == nums("Operating margin worsened to 8% from 11% a year earlier.")
+
+
+def test_linearly_weighted_kappa_synthetic():
+    from tools.kappa import linearly_weighted_kappa_with_n
+    perfect, n = linearly_weighted_kappa_with_n(["-3","0","3"],["-3","0","3"])
+    assert perfect == 1.0 and n == 3
+    far, _ = linearly_weighted_kappa_with_n(["-3","3"],["3","-3"])
+    assert far < 0
