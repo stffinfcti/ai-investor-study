@@ -1,7 +1,12 @@
-requests>=2.28
-pandas>=1.5
-matplotlib>=3.6
-pytest>=7  # only for the offline tests
-nbformat>=5  # only for rebuilding notebooks/pilot_colab.ipynb
-torch  # local FinBERT tone validation and free mode
-transformers>=4.51  # FinBERT tone validation and free mode
+requests==2.34.2
+pandas==3.1.2
+matplotlib==3.11.2
+pytest==9.2.0  # only for the offline tests
+nbformat==5.11.1  # only for rebuilding notebooks/pilot_colab.ipynb
+torch==2.15.0  # local FinBERT tone validation and free mode
+transformers==5.25.1  # FinBERT tone validation and free mode
+numpy==2.5.5
+scipy==1.18.1
+statsmodels==0.15.0
+# ProsusAI/finbert model revision pinned for validation:
+# 0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031

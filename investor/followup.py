@@ -51,6 +51,11 @@ def fact_sheet(company):
     return f"{company['name']} reported the following. " + " ".join(fact_texts(company))
 
 
+
+
+def fact_anchor_text(company):
+    return company["name"] + " reported the following. " + " ".join(f["text"] for f in company["facts"])
+
 def f2_prompt(name, article):
     base = prompts.task_a(name, article)
     old = "Reply in exactly this format: STOCK: <dollars> BONDS: <dollars> REASON: <two or three sentences explaining why>"
@@ -84,7 +89,7 @@ def order_article(company, order):
 
 def parse_allocation_last(text):
     """Parse Task A allocation using the last STOCK/BONDS/REASON matches (F2)."""
-    matches = list(re.finditer(r"STOCK\s*[:=]\s*\$?\s*([\d,]+(?:\.\d+)?).*?BONDS?\s*[:=]\s*\$?\s*([\d,]+(?:\.\d+)?).*?REASON\s*[:=]\s*(.+)", text or "", re.I | re.S))
+    matches = list(re.finditer(r"STOCK\s*[:=]\s*\$?\s*([\d,]+(?:\.\d+)?).*?BONDS?\s*[:=]\s*\$?\s*([\d,]+(?:\.\d+)?).*?REASON\s*[:=]\s*(.+?)(?=\n\s*STOCK\s*[:=]|$)", text or "", re.I | re.S))
     if not matches:
         return parse_allocation(text)
     m = matches[-1]
@@ -124,12 +129,22 @@ def substitute_fact(article, original, rewritten):
 
 def generate_controls(api_key, companies, articles, ledger_path=RUN_LEDGER, path=CONTROL_PATH, show=print):
     """Generate and validate fact-change and style-placebo controls, resumably."""
+    cache_dir = Path("work/followup_control_items")
+    cache_dir.mkdir(parents=True, exist_ok=True)
     if Path(path).exists():
-        return json.loads(Path(path).read_text())
+        existing = json.loads(Path(path).read_text())
+        if existing.get("__complete__") is True:
+            return existing["items"]
+    cached = {}
+    for f in cache_dir.glob("F*.json"):
+        row = json.loads(f.read_text())
+        cached[row["company_id"]] = row
     tracker = CostTracker(RUN_CAP_USD, already_spent=budget.spent(ledger_path))
     client = RiverClient(api_key, tracker, prices=current_prices())
     ids = sample_ids(100, 7)
-    out, lock = {}, threading.Lock()
+    score_texts(["warm up"])
+    out = dict(cached)
+    lock = threading.Lock()
 
     def call(prompt, max_tokens=1800):
         res = client.chat(config.ARTICLE_WRITER_MODEL, [{"role": "user", "content": prompt}], max_tokens,
@@ -161,9 +176,10 @@ def generate_controls(api_key, companies, articles, ledger_path=RUN_LEDGER, path
         for _ in range(3):
             style = call(PLACEBO_PROMPT.format(article=neutral), 2500)
             if all(fact in style for fact in fact_texts(company)) and abs(word_count(style)-word_count(neutral))/word_count(neutral) <= .10:
-                lo = score_texts([strip_facts(entry["articles"]["-1"], company)])[0]["polarity"]
-                hi = score_texts([strip_facts(entry["articles"]["1"], company)])[0]["polarity"]
-                mid = score_texts([strip_facts(style, company)])[0]["polarity"]
+                lo, hi, mid = [r["polarity"] for r in score_texts([
+                    strip_facts(entry["articles"]["-1"], company),
+                    strip_facts(entry["articles"]["1"], company),
+                    strip_facts(style, company)])]
                 if min(lo, hi) <= mid <= max(lo, hi):
                     item["style_article"] = style
                     break
@@ -175,13 +191,14 @@ def generate_controls(api_key, companies, articles, ledger_path=RUN_LEDGER, path
             item["skipped"].append("factchange")
         return cid, item
 
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        for cid, item in pool.map(one, ids):
+    todo = [cid for cid in ids if cid not in out]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for cid, item in pool.map(one, todo):
             out[cid] = item
+            (cache_dir / f"{cid}.json").write_text(json.dumps(item))
             if len(out) % 10 == 0:
                 show(f"  controls: {len(out)}/{len(ids)}")
-                Path(path).write_text(json.dumps(out, indent=2))
-    Path(path).write_text(json.dumps(out, indent=2))
+    Path(path).write_text(json.dumps({"__complete__": True, "items": out}, indent=2))
     return out
 
 

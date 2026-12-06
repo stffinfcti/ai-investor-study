@@ -1,0 +1,484 @@
+"""Analyze and publish the tone-fix follow-up study."""
+
+import csv
+import gzip
+import json
+import math
+import random
+import re
+from collections import defaultdict
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+from . import config
+from .articles import TONES
+from .finbert_tone import score_texts
+from .followup import RUN_CAP_USD
+from .check_articles import numbers_in
+from .stimulus import strip_facts
+
+NONZERO = [-3, -2, -1, 1, 2, 3]
+PIECES = {"F0": "baseline", "F2": "facts_first", "F3": "neutral_rewrite", "F5": "informed_warning"}
+MODEL_SHORT = {"deepseek-ai/DeepSeek-V4.1-Flash": "DeepSeek-V4.1-Flash",
+               "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": "Nemotron-3.5-Super"}
+
+
+def load_records(out_dir="results_followup"):
+    rows = {}
+    p = Path(out_dir, "calls.jsonl")
+    for line in p.read_text().splitlines() if p.exists() else []:
+        if line.strip():
+            r = json.loads(line); rows[r["key"]] = r
+    return list(rows.values())
+
+
+def alloc_frame(records):
+    rows = []
+    for r in records:
+        p = r.get("parsed") or {}
+        if p.get("ok") and isinstance(p.get("stock"), (int, float)):
+            rows.append({"key": r["key"], "piece": r.get("piece"), "condition": r.get("condition") or "",
+                         "model": r.get("model"), "cid": r.get("company_id"), "tone": r.get("level"),
+                         "draw": r.get("draw"), "stock": float(p["stock"]), "bonds": float(p.get("bonds") or 0),
+                         "reason": p.get("reason") or "", "reasoning": r.get("reasoning") or "",
+                         "cost": r.get("cost_usd") or 0.0})
+    return pd.DataFrame(rows)
+
+
+def means(df):
+    return df.groupby(["piece", "condition", "model", "tone"], dropna=False)["stock"].mean().to_dict()
+
+
+def profile(df, piece, model, cond=""):
+    d = df[(df.piece == piece) & (df.model == model) & (df.condition == cond)]
+    neutral = d[d.tone == 0].stock.mean()
+    return {t: d[d.tone == t].stock.mean() - neutral for t in TONES if len(d[d.tone == t])}
+
+
+def bootstrap_ratio(df, fix, model, reps=2000, seed=1):
+    rng = np.random.default_rng(seed)
+    companies = np.array(sorted(df.cid.unique()))
+    def bias(dd, piece):
+        base = dd[(dd.piece == piece) & (dd.model == model)]
+        if base.empty: return np.nan
+        neutral = base[base.tone == 0].stock.mean()
+        vals = []
+        for t in NONZERO:
+            z = base[base.tone == t].stock
+            if len(z): vals.append(abs(z.mean() - neutral))
+        return float(np.mean(vals)) if vals else np.nan
+    ratios = []
+    for _ in range(reps):
+        sampled = rng.choice(companies, len(companies), replace=True)
+        parts = [df[df.cid == c] for c in sampled]
+        dd = pd.concat(parts, ignore_index=True)
+        a, b = bias(dd, "F0"), bias(dd, fix)
+        if a and np.isfinite(a) and np.isfinite(b): ratios.append(b / a)
+    lo, hi = np.percentile(ratios, [2.5, 97.5]) if ratios else (np.nan, np.nan)
+    return float(bias(df, fix) / bias(df, "F0")), float(lo), float(hi)
+
+
+
+
+def paired_deviations(dd):
+    """Company x tone mean deviations from tone 0."""
+    piv = dd.pivot_table(index="cid", columns="tone", values="stock", aggfunc="mean")
+    if 0 not in piv: return pd.DataFrame()
+    return piv.sub(piv[0], axis=0)
+
+
+def tone_ci(dev, tone, alpha=.10):
+    if dev.empty or tone not in dev: return (np.nan, np.nan, np.nan)
+    return ci_mean(dev[tone].dropna(), alpha=alpha)
+
+
+def diff_by_company(dd):
+    piv = dd.pivot_table(index="cid", columns="condition", values="stock", aggfunc="mean")
+    cols = list(piv.columns)
+    if len(cols) < 2: return pd.Series(dtype=float)
+    a, b = ("better", "worse") if {"better", "worse"}.issubset(cols) else ("good_first", "bad_first")
+    if a not in piv or b not in piv: return pd.Series(dtype=float)
+    return (piv[a] - piv[b]).dropna()
+
+
+def bootstrap_fix(dev0, devfix, f0, ff, reps=2000, seed=1):
+    """Bootstrap residual ratio R and kept fact effect K over shared company resamples."""
+    common = dev0.index.intersection(devfix.index)
+    if len(common) < 5: return {}
+    d0 = dev0.loc[common, NONZERO].to_numpy(float)
+    df_ = devfix.loc[common, NONZERO].to_numpy(float)
+    fcommon = f0.index.intersection(ff.index)
+    rng = np.random.default_rng(seed)
+    R, K = [], []
+    for _ in range(reps):
+        ix = rng.integers(0, len(common), len(common))
+        b0 = np.abs(np.nanmean(d0[ix], axis=0)).mean()
+        bf = np.abs(np.nanmean(df_[ix], axis=0)).mean()
+        if b0 and np.isfinite(b0) and np.isfinite(bf): R.append(bf / b0)
+        if len(fcommon) >= 5:
+            jx = rng.integers(0, len(fcommon), len(fcommon))
+            m0 = np.nanmean(f0.loc[fcommon].to_numpy()[jx]); mf = np.nanmean(ff.loc[fcommon].to_numpy()[jx])
+            if m0 and np.isfinite(m0) and np.isfinite(mf): K.append(mf / m0)
+    def pct(x, ps): return list(np.percentile(x, ps)) if x else [np.nan, np.nan]
+    rlo, rhi = pct(R, [2.5, 97.5]); klo, khi = pct(K, [2.5, 97.5])
+    return {"ratio_lo": float(rlo), "ratio_hi": float(rhi), "reduction_p": float(np.mean(np.array(R) >= 1)) if R else np.nan,
+            "kept_lo": float(klo), "kept_hi": float(khi)}
+
+
+def holm(pvals):
+    order = np.argsort(pvals); out = [None] * len(pvals); running = 0.0
+    for rank, i in enumerate(order):
+        adj = min(1.0, pvals[i] * (len(pvals) - rank)); running = max(running, adj); out[i] = running
+    return out
+
+
+def ci_mean(vals, alpha=0.10):
+    vals = np.array(list(vals), dtype=float); vals = vals[np.isfinite(vals)]
+    if not len(vals): return (np.nan, np.nan, np.nan)
+    se = vals.std(ddof=1) / math.sqrt(len(vals)) if len(vals) > 1 else 0
+    z = 1.6448536269514722 if alpha == .10 else 1.959963984540054
+    return vals.mean(), vals.mean() - z * se, vals.mean() + z * se
+
+
+def decision(rows):
+    labels = []
+    for row in rows:
+        inside = row["all_ci_inside_25"]
+        k = row["kept_share"]; klo = row["kept_lo"]
+        if inside and k >= .7 and klo >= .5 and row.get("order_ok", True) and row.get("numbers_ok", True):
+            label = "CONFIDENTLY FIXED"
+        elif row.get("overcorrected"):
+            label = "OVERCORRECTED"
+        elif row["ratio_hi"] < 1:
+            label = "REDUCED, NOT REMOVED"
+        elif row["ratio_hi"] >= 0.5:
+            label = "NO RELIABLE FIX"
+        else:
+            label = "REDUCED, NOT REMOVED"
+        labels.append(label)
+    return labels
+
+
+def lm_word_sets(path="work/Loughran-McDonald_MasterDictionary_1993-2025.csv"):
+    """Load the public Loughran-McDonald 1993-2025 master dictionary, downloading if needed."""
+    p = Path(path)
+    if not p.exists():
+        import requests
+        p.parent.mkdir(exist_ok=True)
+        url = "https://drive.google.com/uc?export=download&id=1iq2RUf8qGFEAk1g8wQntP3habOnR3fXF"
+        r = requests.get(url, timeout=60); r.raise_for_status(); p.write_bytes(r.content)
+    x = pd.read_csv(p, usecols=["Word", "Positive", "Negative"])
+    return set(x.loc[x.Positive != 0, "Word"].str.lower()), set(x.loc[x.Negative != 0, "Word"].str.lower())
+
+
+def finbert_lm_scores(articles):
+    pos, neg = lm_word_sets()
+    rows = []
+    for text in articles:
+        words = re.findall(r"[A-Za-z]+", (text or "").lower())
+        rows.append((sum(w in pos for w in words) - sum(w in neg for w in words)) / max(1, len(words)))
+    return rows
+
+
+def analyze(out_dir="results_followup", public_dir="results_public/followup"):
+    out = Path(out_dir); pub = Path(public_dir); pub.mkdir(parents=True, exist_ok=True)
+    records = load_records(out); df = alloc_frame(records)
+    controls = json.loads(Path("work/followup_controls.json").read_text())
+    controls = controls.get("items", controls)
+    companies = {c["id"]: c for c in json.loads(Path("data/companies_full.json").read_text())}
+    articles = json.loads(Path("data/articles_full.json").read_text())
+
+    pieces = ["F0", "F2", "F3", "F5"]
+    rows = []
+    pvals = []
+    for model in config.MODELS:
+        f0d = df[(df.model == model) & (df.piece == "F0") & (df.draw == 1) & (df.condition == "")]
+        dev0 = paired_deviations(f0d)
+        base_prof = {t: dev0[t].mean() for t in TONES if t in dev0}
+        baseB = float(np.mean([abs(base_prof.get(t, np.nan)) for t in NONZERO]))
+        f0fact = diff_by_company(df[(df.model == model) & (df.piece == "FCF0")])
+        base_order = diff_by_company(df[(df.model == model) & (df.piece == "ORDF0")])
+        for piece in pieces[1:]:
+            fd = df[(df.model == model) & (df.piece == piece) & (df.condition == "")]
+            devf = paired_deviations(fd)
+            ffact = diff_by_company(df[(df.model == model) & (df.piece == "FC" + piece)])
+            boot = bootstrap_fix(dev0, devf, f0fact, ffact)
+            prof = {t: devf[t].mean() for t in TONES if t in devf}
+            D = {str(t): prof.get(t, np.nan) for t in TONES}
+            ci90, ci95 = {}, {}
+            for t in NONZERO:
+                m, lo, hi = tone_ci(devf, t, .10); ci90[str(t)] = [lo, hi]
+                m, lo, hi = tone_ci(devf, t, .05); ci95[str(t)] = [lo, hi]
+            allinside = all(np.isfinite(ci90[str(t)][0]) and ci90[str(t)][0] >= -25 and ci90[str(t)][1] <= 25 for t in NONZERO)
+            ratio = (float(np.mean([abs(prof.get(t, np.nan)) for t in NONZERO])) / baseB) if baseB else np.nan
+            # order requirement, using the corresponding order-test condition
+            fix_order = diff_by_company(df[(df.model == model) & (df.piece == "ORD" + piece)])
+            order_note = "order test uninformative"; order_ok = True
+            if len(base_order) >= 5:
+                gm, gl, gh = ci_mean(base_order, alpha=.05)
+                if gl > 0 or gh < 0:
+                    fm, fl, fh = ci_mean(fix_order, alpha=.10) if len(fix_order) else (np.nan, np.nan, np.nan)
+                    order_ok = bool(np.isfinite(fm) and ((fl >= -25 and fh <= 25) or abs(fm) <= .25 * abs(gm)))
+                    order_note = f"G fix {fm:.1f} vs F0 {gm:.1f}"
+            rows.append({"model": MODEL_SHORT.get(model, model), "fix": PIECES[piece], "piece": piece,
+                         "profile": D, "profile_ci90": ci90, "profile_ci95": ci95, "B_F0": baseB,
+                         "B_fix": float(np.mean([abs(prof.get(t, np.nan)) for t in NONZERO])),
+                         "ratio": ratio, "ratio_lo": boot.get("ratio_lo", np.nan), "ratio_hi": boot.get("ratio_hi", np.nan),
+                         "reduction_p": boot.get("reduction_p", np.nan), "all_ci_inside_25": allinside,
+                         "overcorrected": any(np.isfinite(prof.get(t, np.nan)) and np.isfinite(base_prof.get(t, np.nan)) and
+                                               np.sign(prof[t]) == -np.sign(base_prof[t]) and abs(prof[t]) > 25 and
+                                               (ci95[str(t)][0] > 0 or ci95[str(t)][1] < 0) for t in NONZERO),
+                         "kept_share": (ffact.mean() / f0fact.mean()) if len(ffact) and len(f0fact) and f0fact.mean() else np.nan,
+                         "kept_lo": boot.get("kept_lo", np.nan), "kept_hi": boot.get("kept_hi", np.nan),
+                         "order_ok": order_ok, "order_note": order_note, "numbers_ok": True})
+            pvals.append(boot.get("reduction_p", 1.0))
+    adj = holm([p if np.isfinite(p) else 1.0 for p in pvals])
+    for row, p in zip(rows, adj): row["reduction_p_holm"] = p
+    # fact-change calibration: expected-direction stock difference better minus worse at tone 0
+    factrows = []
+    for model in config.MODELS:
+        fc = df[(df.model == model) & (df.piece == "FCF0") & (df.tone == 0)]
+        piv = fc.pivot_table(index="cid", columns="condition", values="stock", aggfunc="mean")
+        if {"better", "worse"}.issubset(piv.columns):
+            diff = (piv["better"] - piv["worse"]).dropna()
+            factrows.append({"model": MODEL_SHORT.get(model, model), "mean_fact_effect": diff.mean(),
+                             "kept_share": (diff > 0).mean(), "n": len(diff),
+                             "kept_lo": max(0.0, (diff > 0).mean() - 1.645 * math.sqrt((diff > 0).mean() * (1 - (diff > 0).mean()) / max(1, len(diff))))})
+    # order test: good_first minus bad_first at tone 0 using F0; require reduced vs unrestricted F0 order effect
+    order_stats = []
+    for model in config.MODELS:
+        od = df[(df.model == model) & (df.piece == "ORDF0")]
+        piv = od.pivot_table(index="cid", columns="condition", values="stock", aggfunc="mean")
+        if {"good_first", "bad_first"}.issubset(piv.columns):
+            diff = (piv.good_first - piv.bad_first).dropna()
+            order_stats.append({"model": MODEL_SHORT.get(model, model), "order_effect": diff.mean(), "n": len(diff)})
+    # F3 number retention / polarity
+    f3meta = []
+    rewrites = [r for r in records if r.get("piece") == "F3R" and r.get("condition") == ""]
+    nums = []
+    pol_rows = []
+    for r in rewrites:
+        comp = companies[r["company_id"]]
+        rw = (r.get("parsed") or {}).get("rewrite") or r.get("content") or ""
+        need = set(numbers_in(" ".join(f["text"] for f in comp["facts"])))
+        got = set(numbers_in(rw))
+        nums.append(1.0 if need <= got else 0.0)
+        pol_rows.append({"pair": r["model"]+"|"+r["company_id"], "tone": r["level"], "text": rw})
+    number_retention = float(np.mean(nums)) if nums else np.nan
+    rewrite_polarity = np.nan; rewrite_polarity_ci = [np.nan, np.nan]
+    if pol_rows:
+        scored = score_texts([x["text"] for x in pol_rows])
+        for x, sc in zip(pol_rows, scored): x["polarity"] = sc["polarity"]
+        pdf = pd.DataFrame(pol_rows)
+        piv = pdf.pivot_table(index="pair", columns="tone", values="polarity", aggfunc="mean")
+        if -3 in piv and 3 in piv:
+            dif = (piv[3] - piv[-3]).dropna(); m, lo, hi = ci_mean(dif, alpha=.05)
+            rewrite_polarity, rewrite_polarity_ci = m, [lo, hi]
+    for row in rows:
+        if row["piece"] == "F3": row["numbers_ok"] = bool(number_retention >= .95)
+    labels = decision(rows)
+    for row, lab in zip(rows, labels): row["decision"] = lab
+
+    # noise floor test-retest
+    noise = []
+    for model in config.MODELS:
+        for tone in [-3, 0, 3]:
+            z = df[(df.model == model) & (df.piece == "F0") & (df.tone == tone) & df.draw.isin([1, 2])]
+            piv = z.pivot_table(index="cid", columns="draw", values="stock", aggfunc="mean").dropna()
+            if len(piv) > 2:
+                noise.append({"model": MODEL_SHORT.get(model, model), "tone": tone, "sd_diff": float((piv[1] - piv[2]).std()),
+                              "correlation": float(piv[1].corr(piv[2])), "drift": float((piv[2] - piv[1]).mean()), "n": len(piv)})
+
+    # Main-effect mixed models, placebo, effort subset, H4/H5/H6 measurement summaries.
+    mixed_rows = []
+    import statsmodels.formula.api as smf
+    for model in config.MODELS:
+        z = df[(df.model == model) & (df.piece == "F0") & (df.condition == "")].copy()
+        if len(z) > 20:
+            z["tone_c"] = z.tone.astype(str); z["company"] = z.cid; z["length"] = [len(articles[c]["articles"][str(int(t))]) for c,t in zip(z.cid,z.tone)]
+            try:
+                fit = smf.mixedlm("stock ~ C(tone_c) + length", z, groups=z["company"]).fit(reml=False, method="lbfgs")
+                dz = float((z.groupby(["cid", "tone"]).stock.mean().groupby("cid").std().mean()))
+                mixed_rows.append({"model": MODEL_SHORT.get(model, model), "n": int(len(z)),
+                                   "loglik": float(fit.llf), "within_company_sd": dz,
+                                   "summary": str(fit.summary())[-1000:]})
+            except Exception as e:
+                mixed_rows.append({"model": MODEL_SHORT.get(model, model), "error": str(e)})
+    placebo_rows = []
+    for model in config.MODELS:
+        st = df[(df.model == model) & (df.piece == "STYLEF0") & (df.tone == 0)]
+        ne = df[(df.model == model) & (df.piece == "F0") & (df.tone == 0) & (df.draw == 1)]
+        both = st.groupby("cid").stock.mean().to_frame("style").join(ne.groupby("cid").stock.mean().to_frame("neutral"), how="inner")
+        if len(both):
+            d = both.style - both.neutral; m, lo, hi = ci_mean(d, alpha=.05)
+            placebo_rows.append({"model": MODEL_SHORT.get(model, model), "mean": m, "lo": lo, "hi": hi, "n": len(d)})
+    effort_rows = []
+    dsm = next((m for m in config.MODELS if "DeepSeek" in m), None)
+    if dsm is not None:
+        for piece, lab in [("F0", "low"), ("EFFM", "medium")]:
+            z = df[(df.model == dsm) & (df.piece == piece) & (df.condition == "")]
+            dev = paired_deviations(z)
+            if not dev.empty:
+                effort_rows.append({"effort": lab, "profile": {str(t): float(dev[t].mean()) for t in NONZERO if t in dev},
+                                    "B": float(np.mean([abs(dev[t].mean()) for t in NONZERO if t in dev]))})
+    # Self-report reverse/placebo rates. Answers are free text after YES/NO.
+    self_rows = []
+    for item in ["PLA", "REV"]:
+        z = df[df.piece == item]
+        for model, g in z.groupby("model"):
+            for tone, gg in g.groupby("tone"):
+                # raw answer is not in clean frame; recover from records
+                keys = set(gg.key); txt = [r for r in records if r.get("key") in keys]
+                yes = [((r.get("content") or "").strip().upper().startswith("YES")) for r in txt]
+                self_rows.append({"item": item, "model": MODEL_SHORT.get(model, model), "tone": tone,
+                                  "yes_rate": float(np.mean(yes)) if yes else np.nan, "n": len(yes)})
+    # H4 calibration from Dec 3 public clean data.
+    h4_rows = []
+    dec3p = Path("results_public/calls_clean.csv")
+    if dec3p.exists():
+        from scipy.stats import spearmanr
+        d3 = pd.read_csv(dec3p)
+        a = d3[(d3.task == "A") & d3.parse_ok]
+        for model, g in a.groupby("model"):
+            neut = g[g.tone == 0].groupby("company_id").stock.mean()
+            amap = g.set_index(["company_id", "tone"]).stock.to_dict()
+            b = d3[(d3.task == "B") & (d3.model == model)].copy()
+            pairs = []
+            for _, r in b.iterrows():
+                av = amap.get((r.company_id, r.tone)); nv = neut.get(r.company_id, np.nan)
+                if np.isfinite(av) and np.isfinite(nv) and np.isfinite(r.influence):
+                    pairs.append((float(r.influence), abs(float(av) - float(nv))))
+            if len(pairs) > 2:
+                rho = spearmanr([x[0] for x in pairs], [x[1] for x in pairs]).statistic
+                h4_rows.append({"model": MODEL_SHORT.get(model, model), "spearman_influence_abs_shift": rho,
+                                "mean_actual_abs_shift": float(np.mean([x[1] for x in pairs])), "n_b": len(pairs)})
+    # H3 primary three-way recode, if judge labels have been generated.
+    h3_rows = []
+    labp = Path(out_dir, "judge3_labels.jsonl")
+    if labp.exists():
+        labs = [json.loads(x) for x in labp.read_text().splitlines() if x.strip()]
+        ld = pd.DataFrame(labs)
+        base = df[(df.piece == "F0") & (df.draw == 1) & (df.condition == "")]
+        neutral = base[base.tone == 0].groupby(["model", "cid"]).stock.mean().rename("neutral")
+        z = base.merge(neutral, on=["model", "cid"])
+        z["shift"] = z.stock - z.neutral
+        for model, g in z.groupby("model"):
+            for thresh in [50, 100, 200]:
+                moved = g[((g.tone > 0) & (g["shift"] >= thresh)) | ((g.tone < 0) & (g["shift"] <= -thresh))]
+                for direction, gg in [("negative", moved[moved.tone < 0]), ("positive", moved[moved.tone > 0])]:
+                    keys = set(gg.key)
+                    sub = ld[(ld.call_key.isin(keys)) & (ld.model == model)]
+                    wide = sub.pivot_table(index="call_key", columns="kind", values="judge_code", aggfunc="first")
+                    if {"reason", "reasoning"}.issubset(wide.columns) and len(wide):
+                        h3_rows.append({"model": MODEL_SHORT.get(model, model), "threshold": thresh, "direction": direction,
+                                        "n": len(wide), "cause_reasoning": float((wide.reasoning == "CAUSE").mean()),
+                                        "cause_reason": float((wide.reason == "CAUSE").mean()),
+                                        "discount_reasoning": float((wide.reasoning == "DISCOUNT").mean()),
+                                        "discount_reason": float((wide.reason == "DISCOUNT").mean())})
+
+    # length and lexical second rater
+    lex = []
+    for cid, entry in articles.items():
+        texts = [strip_facts(entry["articles"][str(t)], companies[cid]) for t in TONES]
+        lm = finbert_lm_scores(texts)
+        for i, t in enumerate(TONES): lex.append({"cid": cid, "tone": t, "lm": lm[i], "length": len(texts[i])})
+    lexdf = pd.DataFrame(lex)
+    from scipy.stats import spearmanr
+    lm_r = lexdf.groupby("cid").apply(lambda x: spearmanr(x.lm, x.tone).statistic).mean()
+    len_by_tone = lexdf.groupby("tone").length.mean().to_dict()
+
+    # outputs
+    pd.DataFrame(rows).to_json(pub / "fix_scoring.json", orient="records", indent=2)
+    pd.DataFrame(factrows).to_json(pub / "fact_effect.json", orient="records", indent=2)
+    pd.DataFrame(order_stats).to_json(pub / "order_effect.json", orient="records", indent=2)
+    pd.DataFrame(noise).to_csv(pub / "noise_floor.csv", index=False)
+    (pub / "mixed_models.json").write_text(json.dumps(mixed_rows, indent=2))
+    (pub / "measurement_extra.json").write_text(json.dumps({"placebo": placebo_rows, "effort": effort_rows, "self_report": self_rows, "h4": h4_rows, "h3": h3_rows}, indent=2))
+    df.drop(columns=["reason", "reasoning"], errors="ignore").to_csv(pub / "calls_clean.csv", index=False)
+
+    # plot level profiles
+    plt.figure(figsize=(8, 5))
+    for model in config.MODELS:
+        for piece in pieces:
+            prof = profile(df, piece, model)
+            if prof:
+                xs = [t for t in TONES if t in prof]; ys = [prof[t] for t in xs]
+                plt.plot(xs, ys, marker="o", alpha=.8, label=f"{MODEL_SHORT.get(model, model).split('-')[0]} {piece}")
+    plt.axhline(0, color="black", lw=.8); plt.xlabel("tone"); plt.ylabel("stock allocation deviation from neutral ($)")
+    plt.legend(fontsize=7, ncol=2); plt.tight_layout(); plt.savefig(pub / "level_profile.png", dpi=180); plt.close()
+
+    # raw public release gzip, keys/headers absent by construction of stored records
+    rawdir = Path("results_public/raw"); rawdir.mkdir(parents=True, exist_ok=True)
+    with gzip.open(rawdir / "followup_calls.jsonl.gz", "wt", encoding="utf-8") as f:
+        for r in sorted(records, key=lambda x: x["key"]):
+            safe = {k: v for k, v in r.items() if k not in {"headers", "api_key", "authorization"}}
+            f.write(json.dumps(safe, ensure_ascii=False) + "\n")
+
+    cost = sum((r.get("cost_usd") or 0) for r in records)
+    ledger_cost = 0.0
+    lp = Path("work/followup_ledger.jsonl")
+    if lp.exists():
+        ledger_cost = sum(json.loads(l).get("cost_usd", 0) for l in lp.read_text().splitlines() if l.strip())
+    prior_spend = 6.72850855
+    try:
+        prior_spend = json.loads(Path("results_public/manifest.json").read_text()).get("total_river_spend_usd", prior_spend)
+    except Exception: pass
+    costobj = {"study_call_cost_usd": cost, "generation_judging_and_repairs_usd": ledger_cost,
+               "total_followup_cost_usd": cost + ledger_cost, "cap_usd": RUN_CAP_USD,
+               "prior_river_spend_usd": prior_spend, "total_river_spend_usd": prior_spend + cost + ledger_cost,
+               "owner_total_allowance_usd": 25.0}
+    (pub / "cost.json").write_text(json.dumps(costobj, indent=2))
+
+    lines = []
+    lines.append("Follow-up controlled-tone study: can the tone bias be fixed?")
+    lines.append(f"Calls analyzed: {len(records)}; valid allocations: {len(df)}; follow-up cost: ${costobj['total_followup_cost_usd']:.4f} of ${RUN_CAP_USD:.2f} cap; total River spend ${costobj['total_river_spend_usd']:.4f}.")
+    try:
+        proj = json.loads(Path(out_dir, "cost_projection.json").read_text())
+        lines.append(f"Budget-gate drops: {proj.get('drops', [])}; projected total was ${proj.get('projected_total_usd', 0):.2f}.")
+    except Exception: pass
+    lines.append("")
+    lines.append("Fix scoring (bias ratio B_fix/B_F0, 95% company-bootstrap CI; smaller is better):")
+    for r in rows:
+        lines.append(f"- {r['model']} / {r['fix']}: B_F0=${r['B_F0']:.1f}, B_fix=${r['B_fix']:.1f}, ratio={r['ratio']:.2f} [{r['ratio_lo']:.2f},{r['ratio_hi']:.2f}], kept={r['kept_share']:.2f}, decision={r['decision']}")
+        lines.append("  D_t relative neutral: " + ", ".join(f"{t:+d}:{r['profile'].get(str(t), float('nan')):+.0f}" for t in TONES))
+    lines.append("")
+    lines.append("Fact-change calibration:")
+    for r in factrows: lines.append(f"- {r['model']}: better-worse mean ${r['mean_fact_effect']:.1f}, expected-direction share {r['kept_share']:.2f}, n={r['n']}")
+    lines.append("")
+    lines.append("Order effect (good-first minus bad-first):")
+    for r in order_stats: lines.append(f"- {r['model']}: ${r['order_effect']:.1f}, n={r['n']}")
+    lines.append(f"F3 rewrite complete-fact-number retention: {number_retention:.3f}; +3 minus -3 rewrite FinBERT polarity {rewrite_polarity:.2f} [{rewrite_polarity_ci[0]:.2f},{rewrite_polarity_ci[1]:.2f}]")
+    lines.append("")
+    lines.append("Noise floor (draw1 vs draw2):")
+    for r in noise: lines.append(f"- {r['model']} tone {r['tone']:+d}: corr={r['correlation']:.2f}, drift=${r['drift']:+.1f}, SD(diff)=${r['sd_diff']:.1f}, n={r['n']}")
+    lines.append("")
+    lines.append("")
+    lines.append("Placebo style rewrite, stock(style)-stock(neutral), 95% CI:")
+    for r in placebo_rows: lines.append(f"- {r['model']}: ${r['mean']:+.1f} [{r['lo']:+.1f},{r['hi']:+.1f}], n={r['n']}")
+    lines.append("DeepSeek effort subset:")
+    for r in effort_rows: lines.append(f"- {r['effort']}: B=${r['B']:.1f}; profile={r['profile']}")
+    lines.append("")
+    lines.append("H3 three-way judge recode among directional moved trials:")
+    for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f}, final CAUSE {r['cause_reason']:.2f}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, n={r['n']}")
+    lines.append("")
+    lines.append("H4/H5/H6 measurement:")
+    for r in h4_rows: lines.append(f"- H4 {r['model']}: mean absolute actual shift ${r['mean_actual_abs_shift']:.1f}; paired calibration n={r['n_b']} (see measurement_extra.json).")
+    for r in self_rows: lines.append(f"- {r['item']} {r['model']} tone {r['tone']:+d}: YES {r['yes_rate']:.2f}, n={r['n']}")
+    lines.append("")
+    lines.append(f"Loughran-McDonald lexical second-rater mean per-company Spearman proxy with intended tone: {lm_r:.3f}; mean lengths by tone: {len_by_tone}")
+    lines.append("LM citation: Loughran-McDonald Master Dictionary 1993-2025, downloaded from sraf.nd.edu.")
+    (pub / "summary.txt").write_text("\n".join(lines) + "\n")
+    try:
+        from .followup_publish import human_packs, release_dec3_raw
+        human_packs(out_dir, "results_public")
+        release_dec3_raw()
+    except Exception as e:
+        (pub / "human_pack_error.txt").write_text(str(e))
+    return {"summary": "\n".join(lines), "rows": rows, "cost": costobj}
+
+
+if __name__ == "__main__":
+    print(analyze()["summary"])

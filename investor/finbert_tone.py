@@ -15,13 +15,14 @@ from .articles import TONES
 from .stimulus import strip_facts
 
 MODEL_NAME = "ProsusAI/finbert"
+MODEL_REVISION = "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031"
 
 
 @lru_cache(maxsize=1)
 def model_and_tokenizer():
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(MODEL_NAME)
-    model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME)
+    tok = AutoTokenizer.from_pretrained(MODEL_NAME, revision=MODEL_REVISION)
+    model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME, revision=MODEL_REVISION)
     model.eval()
     return model, tok
 

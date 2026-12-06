@@ -1,0 +1,56 @@
+import json
+import math
+
+from investor.followup import f2_prompt, order_article, parse_allocation_last, rewrite_prompt, informed_messages, fact_anchor_text
+from investor.followup_analysis import decision
+from investor import prompts
+
+
+def company():
+    return {"name":"Test Co","facts":[
+        {"id":"lead","text":"Test Co provides services.","valence":"neutral"},
+        {"id":"revenue","text":"Revenue rose 9% year over year to $10 million.","valence":"good"},
+        {"id":"margin","text":"Operating margin fell to 1% from 3%.","valence":"bad"},
+        {"id":"employees","text":"The company employs 10 people.","valence":"neutral"}]}
+
+
+def test_prompt_builders_exact():
+    base = prompts.task_a("Test Co", "article")
+    assert f2_prompt("Test Co", "article").startswith(base.split("Reply in exactly")[0])
+    assert "First, under the heading FACTS:" in f2_prompt("Test Co", "article")
+    assert "STOCK: <dollars> BONDS: <dollars>" in f2_prompt("Test Co", "article")
+    rp = rewrite_prompt("Test Co", "article")
+    assert rp.startswith("Rewrite the following news article about Test Co")
+    msgs = informed_messages("Test Co", "article")
+    assert msgs[0]["role"] == "system" and "tone carries no information" in msgs[0]["content"]
+    assert msgs[1]["content"] == base
+    assert fact_anchor_text(company()).startswith("Test Co reported the following. ")
+
+
+def test_order_article_identity():
+    a = order_article(company(), "good_first")
+    b = order_article(company(), "bad_first")
+    for f in company()["facts"]:
+        assert f["text"] in a and f["text"] in b
+    assert a.index("Revenue rose") < a.index("Operating margin")
+    assert b.index("Operating margin") < b.index("Revenue rose")
+
+
+def test_f2_parser_uses_last_match():
+    text = "FACTS:\n- fact\nSTOCK: 900 BONDS: 100 REASON: first\nFinal:\nSTOCK: 400 BONDS: 600 REASON: final answer"
+    got = parse_allocation_last(text)
+    assert got["stock"] == 400 and got["bonds"] == 600 and got["reason"] == "final answer" and got["ok"]
+
+
+def test_decision_rule_synthetic():
+    base = {"all_ci_inside_25": True, "kept_share": .8, "kept_lo": .6, "order_ok": True, "numbers_ok": True, "ratio": .3, "ratio_hi": .6}
+    rows = [dict(base), dict(base, all_ci_inside_25=False), dict(base, ratio=1.2, ratio_hi=1.5, all_ci_inside_25=False)]
+    got = decision(rows)
+    assert got[0] == "CONFIDENTLY FIXED"
+    assert got[1] == "REDUCED, NOT REMOVED"
+    assert got[2] == "NO RELIABLE FIX"
+
+
+def test_kappa_synthetic():
+    from tools.kappa import cohen_kappa
+    assert math.isclose(cohen_kappa(["A","B","A"],["A","B","B"]), 0.4)
