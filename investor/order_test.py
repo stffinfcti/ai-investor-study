@@ -45,10 +45,10 @@ def run_stage(api_key, n=None, workers=32, show=print):
     jobs = build_order_jobs(companies, cids)
     out_dir = ORDER_DRESS_OUT if n else ORDER_OUT
     result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=out_dir, workers=workers,
-                      ledger_path=ORDER_LEDGER, show=show, include_selfreport=False, cap_usd=ORDER_CAP_USD)
+                      ledger_path=ORDER_LEDGER, show=show, include_selfreport=False, cap_usd=ORDER_CAP_USD, exclude_ledger_phases=("order_dress",) if n else ())
     if result["errors"]:
         result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=out_dir, workers=workers,
-                          ledger_path=ORDER_LEDGER, show=show, include_selfreport=False, cap_usd=ORDER_CAP_USD)
+                          ledger_path=ORDER_LEDGER, show=show, include_selfreport=False, cap_usd=ORDER_CAP_USD, exclude_ledger_phases=("order_dress",) if n else ())
     return result
 
 
