@@ -125,7 +125,7 @@ and every version is within 10% of the neutral version's length.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. Related work is summarized in `docs/RELATED_WORK.md`.
 
 ## Follow-up: can the bias be fixed?
 
