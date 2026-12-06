@@ -25,6 +25,14 @@ class CostCapReached(Exception):
     """Raised instead of sending a call that could go over the cost cap."""
 
 
+
+
+class RiverCallError(RuntimeError):
+    def __init__(self, message, unknown_charges=0.0):
+        super().__init__(message)
+        self.unknown_charges = unknown_charges
+
+
 class CostTracker:
     """Thread-safe running total of money spent, with a hard cap."""
 
@@ -115,9 +123,16 @@ class RiverClient:
                                           headers=self._headers, json=body, timeout=self.timeout)
                 except (requests.Timeout, requests.ConnectionError) as e:
                     # The request may have run (and been billed) even though
-                    # we got no answer, so count the worst case as spent.
+                    # we got no answer. Close this reservation as a worst-case
+                    # charge, then reserve separately before any retry so the
+                    # hard cap covers every billable attempt.
                     last_error = f"{type(e).__name__}: {e}"
+                    self.tracker.settle(worst, worst)
+                    settled = True
                     unknown_charges += worst
+                    if attempt <= self.max_retries:
+                        self.tracker.reserve(worst)
+                        settled = False
                     self._backoff(attempt, None)
                     continue
                 if r.status_code in RETRY_STATUS:
@@ -126,7 +141,7 @@ class RiverClient:
                     continue
                 if r.status_code != 200:
                     # 400, 401, 402 (no balance), 404 ... retrying will not help.
-                    raise RuntimeError(f"River refused the call (HTTP {r.status_code}): {r.text[:500]}")
+                    raise RiverCallError(f"River refused the call (HTTP {r.status_code}): {r.text[:500]}", unknown_charges)
                 data = r.json()
                 usage = data.get("usage") or {}
                 pt = usage.get("prompt_tokens", 0)
@@ -149,14 +164,14 @@ class RiverClient:
                     "attempts": attempt,
                     "raw": data,
                 }
-                self.tracker.settle(worst, cost + unknown_charges)
+                self.tracker.settle(worst, cost)
                 settled = True
                 return result
-            raise RuntimeError(f"Gave up after {self.max_retries + 1} attempts. Last error: {last_error}")
+            raise RiverCallError(f"Gave up after {self.max_retries + 1} attempts. Last error: {last_error}", unknown_charges)
         except BaseException:
             # Failed for good: release the reservation, keep any unknown charges.
             if not settled:
-                self.tracker.settle(worst, unknown_charges)
+                self.tracker.settle(worst, 0.0)
             raise
 
     def _backoff(self, attempt, retry_after):

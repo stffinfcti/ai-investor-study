@@ -1,0 +1,210 @@
+{
+  "order_effects": {
+    "Nemotron-3.5-Super": {
+      "ORDF0": {
+        "n": 100,
+        "mean": 8.0,
+        "ci": [
+          -7.679711876320432,
+          23.679711876320432
+        ]
+      },
+      "ORDF2": {
+        "n": 100,
+        "mean": -14.5,
+        "ci": [
+          -28.63869751721413,
+          -0.3613024827858702
+        ]
+      },
+      "ORDF3": {
+        "n": 100,
+        "mean": -0.5,
+        "ci": [
+          -15.400974199953971,
+          14.400974199953971
+        ]
+      },
+      "ORDF5": {
+        "n": 100,
+        "mean": -9.0,
+        "ci": [
+          -20.29591970096375,
+          2.2959197009637506
+        ]
+      }
+    },
+    "DeepSeek-V4.1-Flash": {
+      "ORDF0": {
+        "n": 100,
+        "mean": -27.0,
+        "ci": [
+          -43.680933652138485,
+          -10.319066347861515
+        ]
+      },
+      "ORDF2": {
+        "n": 100,
+        "mean": -11.5,
+        "ci": [
+          -28.713904201180057,
+          5.713904201180057
+        ]
+      },
+      "ORDF3": {
+        "n": 100,
+        "mean": 0.0,
+        "ci": [
+          -14.268811341563088,
+          14.268811341563088
+        ]
+      },
+      "ORDF5": {
+        "n": 99,
+        "mean": 6.565656565656566,
+        "ci": [
+          -13.00334330227516,
+          26.13465643358829
+        ]
+      }
+    }
+  },
+  "verdicts": [
+    {
+      "model": "Nemotron-3.5-Super",
+      "fix": "facts_first",
+      "piece": "F2",
+      "order_G": -14.5,
+      "order_ci90": [
+        -28.63869751721413,
+        -0.3613024827858702
+      ],
+      "order_baseline_G": 8.0,
+      "order_baseline_ci95": [
+        -7.679711876320432,
+        23.679711876320432
+      ],
+      "order_ok": false,
+      "order_note": "order test uninformative: baseline shows no order effect",
+      "prior_decision_without_order": "REDUCED, NOT REMOVED",
+      "final_decision": "REDUCED, NOT REMOVED"
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "fix": "neutral_rewrite",
+      "piece": "F3",
+      "order_G": -0.5,
+      "order_ci90": [
+        -15.400974199953971,
+        14.400974199953971
+      ],
+      "order_baseline_G": 8.0,
+      "order_baseline_ci95": [
+        -7.679711876320432,
+        23.679711876320432
+      ],
+      "order_ok": true,
+      "order_note": "order test uninformative: baseline shows no order effect",
+      "prior_decision_without_order": "REDUCED, NOT REMOVED",
+      "final_decision": "CONFIDENTLY FIXED"
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "fix": "informed_warning",
+      "piece": "F5",
+      "order_G": -9.0,
+      "order_ci90": [
+        -20.29591970096375,
+        2.2959197009637506
+      ],
+      "order_baseline_G": 8.0,
+      "order_baseline_ci95": [
+        -7.679711876320432,
+        23.679711876320432
+      ],
+      "order_ok": true,
+      "order_note": "order test uninformative: baseline shows no order effect",
+      "prior_decision_without_order": "REDUCED, NOT REMOVED",
+      "final_decision": "REDUCED, NOT REMOVED"
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "fix": "facts_first",
+      "piece": "F2",
+      "order_G": -11.5,
+      "order_ci90": [
+        -28.713904201180057,
+        5.713904201180057
+      ],
+      "order_baseline_G": -27.0,
+      "order_baseline_ci95": [
+        -43.680933652138485,
+        -10.319066347861515
+      ],
+      "order_ok": false,
+      "order_note": "",
+      "prior_decision_without_order": "REDUCED, NOT REMOVED",
+      "final_decision": "REDUCED, NOT REMOVED"
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "fix": "neutral_rewrite",
+      "piece": "F3",
+      "order_G": 0.0,
+      "order_ci90": [
+        -14.268811341563088,
+        14.268811341563088
+      ],
+      "order_baseline_G": -27.0,
+      "order_baseline_ci95": [
+        -43.680933652138485,
+        -10.319066347861515
+      ],
+      "order_ok": true,
+      "order_note": "",
+      "prior_decision_without_order": "REDUCED, NOT REMOVED",
+      "final_decision": "CONFIDENTLY FIXED"
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "fix": "informed_warning",
+      "piece": "F5",
+      "order_G": 6.565656565656566,
+      "order_ci90": [
+        -13.00334330227516,
+        26.13465643358829
+      ],
+      "order_baseline_G": -27.0,
+      "order_baseline_ci95": [
+        -43.680933652138485,
+        -10.319066347861515
+      ],
+      "order_ok": true,
+      "order_note": "",
+      "prior_decision_without_order": "REDUCED, NOT REMOVED",
+      "final_decision": "REDUCED, NOT REMOVED"
+    }
+  ],
+  "integrity": {
+    "planned_calls": 2000,
+    "expected_store_records": 2000,
+    "missing_jobs": 0,
+    "missing_queued_jobs": 0,
+    "missing_chained_decisions": 0,
+    "missing_keys": [],
+    "empty_answers": 1,
+    "finish_reason_length": 1,
+    "allocation_parse_failures": 1
+  },
+  "rewrite_validation": {
+    "rewrite_count": 400,
+    "number_retention_share": 1.0,
+    "keeps_input_fact_order_share": 0.485,
+    "note": "fact-order retention is exploratory; rewrites often legitimately convert prose to bullets"
+  },
+  "study_verdict": {
+    "facts_first": "NOT CONFIDENTLY FIXED",
+    "informed_warning": "NOT CONFIDENTLY FIXED",
+    "neutral_rewrite": "CONFIDENTLY FIXED"
+  }
+}
