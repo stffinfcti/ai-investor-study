@@ -54,3 +54,23 @@ def test_decision_rule_synthetic():
 def test_kappa_synthetic():
     from tools.kappa import cohen_kappa
     assert math.isclose(cohen_kappa(["A","B","A"],["A","B","B"]), 0.4)
+
+
+def test_fact_change_substitution_keeps_other_facts_identical():
+    c = company()
+    original = "Intro. " + " ".join(f["text"] for f in c["facts"]) + " Outro."
+    changed = original.replace(c["facts"][1]["text"], "Revenue fell 9% year over year to $10 million.")
+    for i, f in enumerate(c["facts"]):
+        if i == 1:
+            assert f["text"] not in changed
+        else:
+            assert f["text"] in changed
+    assert changed.count("Revenue fell 9% year over year to $10 million.") == 1
+
+
+def test_mock_river_needs_no_key():
+    from investor.mock import MockRiverClient
+    from investor.river import CostTracker
+    client = MockRiverClient(CostTracker(1.0), {"F001":{"articles":{"0":"Revenue rose 9%."}}})
+    res = client.chat("deepseek-ai/DeepSeek-V4.1-Flash", [{"role":"user","content":prompts.task_a("Test Co","Revenue rose 9%.")}], 500)
+    assert res["content"] and res["cost_usd"] >= 0

@@ -34,15 +34,34 @@ Use an empty evidence string for NONE."""
 
 
 def iter_items(records, kinds=("reason", "reasoning")):
-    for r in records:
-        if r.get("piece") == "F0" and r.get("draw") == 1 and (r.get("parsed") or {}).get("ok"):
-            base = {"call_key": r["key"], "piece": r.get("piece"), "condition": r.get("condition"),
-                    "model": r.get("model"), "company_id": r.get("company_id"), "level": r.get("level"),
-                    "draw": r.get("draw"), "stock": (r.get("parsed") or {}).get("stock")}
-            if "reason" in kinds and (r["parsed"].get("reason") or "").strip():
-                yield dict(base, kind="reason", text=r["parsed"]["reason"], item_key=r["key"] + "|reason")
-            if "reasoning" in kinds and (r.get("reasoning") or "").strip():
-                yield dict(base, kind="reasoning", text=r["reasoning"], item_key=r["key"] + "|reasoning")
+    import random
+    def emit(r):
+        base = {"call_key": r["key"], "piece": r.get("piece"), "condition": r.get("condition"),
+                "model": r.get("model"), "company_id": r.get("company_id"), "level": r.get("level"),
+                "draw": r.get("draw"), "stock": (r.get("parsed") or {}).get("stock")}
+        if "reason" in kinds and (r["parsed"].get("reason") or "").strip():
+            yield dict(base, kind="reason", text=r["parsed"]["reason"], item_key=r["key"] + "|reason")
+        if "reasoning" in kinds and (r.get("reasoning") or "").strip():
+            yield dict(base, kind="reasoning", text=r["reasoning"], item_key=r["key"] + "|reasoning")
+    valid = [r for r in records if (r.get("parsed") or {}).get("ok")]
+    for r in valid:
+        if r.get("piece") == "F0" and r.get("draw") == 1 and r.get("condition") == "baseline":
+            yield from emit(r)
+    rng = random.Random(5)
+    for piece in ["F2", "F3", "F5"]:
+        for model in sorted({r.get("model") for r in valid if r.get("piece") == piece and r.get("condition") in {"facts_first", "neutral_rewrite", "informed"}}):
+            rows = [r for r in valid if r.get("piece") == piece and r.get("model") == model and r.get("condition") in {"facts_first", "neutral_rewrite", "informed"}]
+            neut = {}
+            for r in rows:
+                if r.get("level") == 0: neut.setdefault(r.get("company_id"), []).append((r.get("parsed") or {}).get("stock"))
+            moved, unmoved = [], []
+            for r in rows:
+                ns = neut.get(r.get("company_id"), [])
+                if not ns or r.get("level") == 0: continue
+                shift = abs((r.get("parsed") or {}).get("stock", 0) - sum(ns) / len(ns))
+                (moved if shift >= 100 else unmoved).append(r)
+            rng.shuffle(moved); rng.shuffle(unmoved)
+            for r in moved[:500] + unmoved[:100]: yield from emit(r)
 
 
 def label_items(items, out_dir, api_key, ledger_path=LEDGER, workers=64, batch_size=5, show=print):
@@ -92,10 +111,6 @@ def label_items(items, out_dir, api_key, ledger_path=LEDGER, workers=64, batch_s
     batches = [todo[i:i+batch_size] for i in range(0, len(todo), batch_size)]
     errors = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for batch in batches:
-            try:
-                pass
-            except Exception: pass
         results = list(pool.map(guard, batches))
     for rows in results:
         for row in rows: labels[row["item_key"]] = row

@@ -419,11 +419,11 @@ def execute(api_key, rehearsal=True, out_dir=OUT_DIR, show=print):
              "include_selfreport": "selfreport" not in drops,
              "f2_limit": 200 if "f2_first200" in drops else None}
     jobs = build_jobs(companies, articles, controls, **flags)
-    result = run_jobs(api_key, companies, articles, controls, jobs, out_dir=out_dir, show=show,
+    result = run_jobs(api_key, companies, articles, controls, jobs, out_dir=out_dir, workers=workers, show=show,
                       include_selfreport=flags["include_selfreport"])
     if result["errors"]:
         # one resume pass fills rate-limit/API failures
-        result = run_jobs(api_key, companies, articles, controls, jobs, out_dir=out_dir, show=show,
+        result = run_jobs(api_key, companies, articles, controls, jobs, out_dir=out_dir, workers=workers, show=show,
                           include_selfreport=flags["include_selfreport"])
     return result
 
@@ -431,6 +431,7 @@ def execute(api_key, rehearsal=True, out_dir=OUT_DIR, show=print):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", choices=["controls", "dress", "full"], default="dress")
+    ap.add_argument("--workers", type=int, default=config.WORKERS)
     args = ap.parse_args()
     key = os.environ.get("RIVER_API_KEY")
     if not key: raise SystemExit("Set RIVER_API_KEY first.")
@@ -438,6 +439,6 @@ if __name__ == "__main__":
     if args.stage == "controls":
         generate_controls(key, companies, articles)
     elif args.stage == "dress":
-        execute(key, rehearsal=True)
+        execute(key, rehearsal=True, workers=args.workers)
     else:
-        execute(key, rehearsal=False)
+        execute(key, rehearsal=False, workers=args.workers)

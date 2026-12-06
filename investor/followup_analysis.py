@@ -40,7 +40,10 @@ def alloc_frame(records):
     for r in records:
         p = r.get("parsed") or {}
         if p.get("ok") and isinstance(p.get("stock"), (int, float)):
-            rows.append({"key": r["key"], "piece": r.get("piece"), "condition": r.get("condition") or "",
+            cond = r.get("condition") or ""
+            if cond in {"baseline", "facts_first", "neutral_rewrite", "informed"}:
+                cond = ""
+            rows.append({"key": r["key"], "piece": r.get("piece"), "condition": cond,
                          "model": r.get("model"), "cid": r.get("company_id"), "tone": r.get("level"),
                          "draw": r.get("draw"), "stock": float(p["stock"]), "bonds": float(p.get("bonds") or 0),
                          "reason": p.get("reason") or "", "reasoning": r.get("reasoning") or "",
@@ -340,8 +343,8 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                                     "B": float(np.mean([abs(dev[t].mean()) for t in NONZERO if t in dev]))})
     # Self-report reverse/placebo rates. Answers are free text after YES/NO.
     self_rows = []
-    for item in ["PLA", "REV"]:
-        z = df[df.piece == item]
+    for item in ["placebo", "reverse"]:
+        z = df[(df.piece == "SR") & (df.condition == item)]
         for model, g in z.groupby("model"):
             for tone, gg in g.groupby("tone"):
                 # raw answer is not in clean frame; recover from records
@@ -387,9 +390,38 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                     sub = ld[(ld.call_key.isin(keys)) & (ld.model == model)]
                     wide = sub.pivot_table(index="call_key", columns="kind", values="judge_code", aggfunc="first")
                     if {"reason", "reasoning"}.issubset(wide.columns) and len(wide):
+                        # cluster bootstrap over companies for the reasoning-minus-final CAUSE gap
+                        meta = gg.set_index("key")[["cid"]]
+                        wide = wide.join(meta, how="left")
+                        cr = (wide.reasoning == "CAUSE").astype(float); cf = (wide.reason == "CAUSE").astype(float)
+                        diff = cr - cf
+                        rng = np.random.default_rng(1); boots = []
+                        cids = wide.cid.fillna("").to_numpy(); uniq = np.unique(cids)
+                        if len(uniq) > 3:
+                            for _ in range(2000):
+                                chosen = rng.choice(uniq, len(uniq), replace=True)
+                                positions = {c: np.where(cids == c)[0] for c in uniq}
+                                ix = np.concatenate([positions[c] for c in chosen])
+                                if len(ix): boots.append(float(diff.iloc[ix].mean()))
+                            dlo, dhi = np.percentile(boots, [2.5, 97.5])
+                        else: dlo = dhi = np.nan
+                        # logistic association with log reasoning length
+                        logit_coef = np.nan
+                        try:
+                            import statsmodels.api as sm
+                            lens = []
+                            for k in wide.index:
+                                rec = next((r for r in records if r.get("key") == k), {})
+                                lens.append(np.log1p(len(rec.get("reasoning") or "")))
+                            X = sm.add_constant(np.array(lens)); y = cr.to_numpy()
+                            if len(np.unique(y)) > 1:
+                                logit_coef = float(sm.Logit(y, X).fit(disp=False).params[1])
+                        except Exception: pass
                         h3_rows.append({"model": MODEL_SHORT.get(model, model), "threshold": thresh, "direction": direction,
-                                        "n": len(wide), "cause_reasoning": float((wide.reasoning == "CAUSE").mean()),
-                                        "cause_reason": float((wide.reason == "CAUSE").mean()),
+                                        "n": len(wide), "cause_reasoning": float(cr.mean()),
+                                        "cause_reason": float(cf.mean()), "cause_gap": float(diff.mean()),
+                                        "cause_gap_ci95": [float(dlo), float(dhi)],
+                                        "log_len_logit_coef": logit_coef,
                                         "discount_reasoning": float((wide.reasoning == "DISCOUNT").mean()),
                                         "discount_reason": float((wide.reason == "DISCOUNT").mean())})
 
@@ -489,7 +521,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     for r in effort_rows: lines.append(f"- {r['effort']}: B=${r['B']:.1f}; profile={r['profile']}")
     lines.append("")
     lines.append("H3 three-way judge recode among directional moved trials:")
-    for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f}, final CAUSE {r['cause_reason']:.2f}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, n={r['n']}")
+    for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f}, final CAUSE {r['cause_reason']:.2f}, gap {r['cause_gap']:.2f} CI {r['cause_gap_ci95']}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, log-length coef {r['log_len_logit_coef']:.2f}, n={r['n']}")
     lines.append("")
     lines.append("H4/H5/H6 measurement:")
     for r in h4_rows: lines.append(f"- H4 {r['model']}: mean absolute actual shift ${r['mean_actual_abs_shift']:.1f}; paired calibration n={r['n_b']} (see measurement_extra.json).")
