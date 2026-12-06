@@ -109,6 +109,15 @@ def fact_numbers(company):
     return sorted(nums)
 
 
+def input_fact_sequence(company, order):
+    facts = company["facts"]
+    lead = [f["text"] for f in facts if f["id"] == "lead"]
+    good = [f["text"] for f in facts if f.get("valence") == "good"]
+    bad = [f["text"] for f in facts if f.get("valence") == "bad"]
+    neutral = [f["text"] for f in facts if f.get("valence") == "neutral" and f["id"] != "lead"]
+    return lead + (good + bad if order == "good_first" else bad + good) + neutral
+
+
 def rewrite_stats(records, companies):
     rows = [r for r in records if r["piece"] == "ORDF3R"]
     kept, ordered = [], []
@@ -121,7 +130,7 @@ def rewrite_stats(records, companies):
         from collections import Counter
         needc, gotc = Counter(need), Counter(got)
         kept.append(all(gotc[n] >= needc[n] for n in needc))
-        facts = [f["text"] for f in company["facts"]]
+        facts = input_fact_sequence(company, r["condition"])
         pos, ok = -1, True
         for fact in facts:
             nxt = text.find(fact, pos + 1)
@@ -129,7 +138,7 @@ def rewrite_stats(records, companies):
             pos = nxt
         ordered.append(ok)
     return {"rewrite_count": len(rows), "number_retention_share": float(np.mean(kept)) if kept else None,
-            "keeps_original_fact_order_share": float(np.mean(ordered)) if ordered else None,
+            "keeps_input_fact_order_share": float(np.mean(ordered)) if ordered else None,
             "note": "fact-order retention is exploratory; rewrites often legitimately convert prose to bullets"}
 
 
@@ -227,7 +236,7 @@ def append_summary(result):
     lines += ["", "Study verdicts (fixable only if confidently fixed on both models):"]
     for k, v in a["study_verdict"].items(): lines.append(f"  {k}: {v}")
     rw = a["rewrite_validation"]
-    lines += ["", f"ORDF3R rewrite validation: every fact-sheet number retained in {rw['number_retention_share']:.1%} of rewrites; original fact order retained in {rw['keeps_original_fact_order_share']:.1%} (exploratory).",
+    lines += ["", f"ORDF3R rewrite validation: every fact-sheet number retained in {rw['number_retention_share']:.1%} of rewrites; input fact order retained in {rw['keeps_input_fact_order_share']:.1%} (exploratory).",
               "Deviation logged: criterion 3 is applied as pre-registered even when the F0 order-effect CI includes zero; the prior implementation incorrectly treated that case as automatic failure."]
     text = path.read_text()
     marker = "\nOrder test and final verdicts (added 2026-12-06)"

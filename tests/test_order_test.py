@@ -86,3 +86,17 @@ def test_run_jobs_order_chain_with_mocked_client(monkeypatch, tmp_path):
                                show=lambda *args: None)
     assert result["errors"] == []
     assert len(followup.Store(str(tmp_path)).records) == 20  # 16 direct jobs plus 4 chained ORDF3 decisions
+
+
+def test_rewrite_order_compares_input_sequence():
+    from investor.order_test import input_fact_sequence, rewrite_stats
+    company = {"name": "Acme", "facts": [
+        {"id": "lead", "text": "Lead.", "valence": "neutral"},
+        {"id": "g", "text": "Good fact.", "valence": "good"},
+        {"id": "b", "text": "Bad fact.", "valence": "bad"},
+        {"id": "n", "text": "Neutral fact.", "valence": "neutral"}]}
+    assert input_fact_sequence(company, "bad_first") == ["Lead.", "Bad fact.", "Good fact.", "Neutral fact."]
+    rec = {"piece": "ORDF3R", "company_id": "c", "condition": "bad_first",
+           "content": "- Lead.\n- Bad fact.\n- Good fact.\n- Neutral fact.", "parsed": {"rewrite": "- Lead.\n- Bad fact.\n- Good fact.\n- Neutral fact."}}
+    got = rewrite_stats([rec], {"c": company})
+    assert got["keeps_input_fact_order_share"] == 1.0
