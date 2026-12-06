@@ -110,3 +110,8 @@ def test_kappa_numeric_tone_normalization():
     from tools.kappa import cohen_kappa, linearly_weighted_kappa_with_n
     assert cohen_kappa(["+3","3","NaN"],["3","+3","3"]) == 1.0
     assert linearly_weighted_kappa_with_n(["+3","NaN"],["3","+3"])[1] == 1
+
+
+def test_kappa_none_is_valid_label():
+    from tools.kappa import cohen_kappa_with_n
+    assert cohen_kappa_with_n(["NONE"], ["NONE"]) == (1.0, 1)

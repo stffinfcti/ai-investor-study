@@ -14,7 +14,7 @@ import argparse
 
 def norm_label(x):
     x = (x or "").strip()
-    if x.lower() in {"", "nan", "na", "n/a", "none"}: return ""
+    if x.lower() in {"", "nan", "na", "n/a"}: return ""
     try:
         v = float(x)
         if v != v: return ""
