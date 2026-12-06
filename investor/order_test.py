@@ -293,15 +293,22 @@ def fill_missing(api_key, workers=16, show=print):
     store = Store(ORDER_OUT)
     prior = budget.spent(ORDER_LEDGER) + store.total_cost()
     jobs = fill_jobs(companies)
-    # CostTracker's cap is absolute. Adding the already-confirmed order spend
-    # makes the incremental cap for this refill exactly $0.30.
+    projp = Path(ORDER_OUT, "cost_projection.json")
+    if not projp.exists() or not json.loads(projp.read_text()).get("within_projection_cap"):
+        raise SystemExit("missing or failed rehearsal projection; refusing paid refill")
+    # CostTracker's cap is absolute. The refill may use at most $0.30, and
+    # total River spend must remain strictly below the owner's $24 boundary.
+    fill_allowance = min(0.30, 24.0 - PRIOR_RIVER_SPEND_USD - prior - 1e-6)
+    if fill_allowance <= 0:
+        raise SystemExit("no River budget remains below the $24 boundary")
+    cap = prior + fill_allowance
     result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=ORDER_OUT, workers=workers,
                       ledger_path=ORDER_LEDGER, show=show, include_selfreport=False,
-                      cap_usd=prior + 0.30)
+                      cap_usd=cap)
     if result["errors"]:
         result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=ORDER_OUT, workers=workers,
                           ledger_path=ORDER_LEDGER, show=show, include_selfreport=False,
-                          cap_usd=prior + 0.30)
+                          cap_usd=cap)
     Path(ORDER_OUT, "fill_errors.json").write_text(json.dumps(result["errors"], indent=2))
     return {"jobs_attempted": len(jobs), "prior_order_spend_usd": prior, **result}
 
