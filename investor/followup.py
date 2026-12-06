@@ -372,7 +372,7 @@ def planned_counts(companies, controls, **flags):
     return out
 
 
-def execute(api_key, rehearsal=True, out_dir=OUT_DIR, show=print):
+def execute(api_key, rehearsal=True, out_dir=OUT_DIR, show=print, workers=config.WORKERS):
     companies, articles = load_inputs()
     controls = generate_controls(api_key, companies, articles, show=show)
     if rehearsal:

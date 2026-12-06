@@ -26,6 +26,24 @@ MODEL_SHORT = {"deepseek-ai/DeepSeek-V4.1-Flash": "DeepSeek-V4.1-Flash",
                "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": "Nemotron-3.5-Super"}
 
 
+
+def export_frame(records):
+    rows = []
+    for r in records:
+        p = r.get("parsed") or {}
+        rows.append({"key": r.get("key"), "piece": r.get("piece"), "condition": r.get("condition"),
+                     "model": r.get("model"), "company_id": r.get("company_id"), "level": r.get("level"),
+                     "draw": r.get("draw"), "time": r.get("time"), "cost_usd": r.get("cost_usd"),
+                     "prompt_tokens": r.get("prompt_tokens"), "completion_tokens": r.get("completion_tokens"),
+                     "reasoning_tokens": r.get("reasoning_tokens"), "finish_reason": r.get("finish_reason"),
+                     "request_id": r.get("request_id"), "attempts": r.get("attempts"),
+                     "parse_ok": p.get("ok"), "stock": p.get("stock"), "bonds": p.get("bonds"),
+                     "answer": p.get("answer"), "influence": p.get("influence"), "confidence": p.get("confidence"),
+                     "item": r.get("item"), "rewrite_key": r.get("rewrite_key"),
+                     "has_reasoning": bool(r.get("reasoning"))})
+    return pd.DataFrame(rows)
+
+
 def load_records(out_dir="results_followup"):
     rows = {}
     p = Path(out_dir, "calls.jsonl")
@@ -219,7 +237,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
             ratio = (float(np.mean([abs(prof.get(t, np.nan)) for t in NONZERO])) / baseB) if baseB else np.nan
             # order requirement, using the corresponding order-test condition
             fix_order = diff_by_company(df[(df.model == model) & (df.piece == "ORD" + piece)])
-            order_note = "order test uninformative"; order_ok = True
+            order_note = "order test uninformative"; order_ok = False
             if len(base_order) >= 5:
                 gm, gl, gh = ci_mean(base_order, alpha=.05)
                 if gl > 0 or gh < 0:
@@ -236,7 +254,8 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                                                (ci95[str(t)][0] > 0 or ci95[str(t)][1] < 0) for t in NONZERO),
                          "kept_share": (ffact.mean() / f0fact.mean()) if len(ffact) and len(f0fact) and f0fact.mean() else np.nan,
                          "kept_lo": boot.get("kept_lo", np.nan), "kept_hi": boot.get("kept_hi", np.nan),
-                         "order_ok": order_ok, "order_note": order_note, "numbers_ok": True})
+                         "order_ok": order_ok, "order_note": order_note, "numbers_ok": True,
+                         "F_F0": float(f0fact.mean()) if len(f0fact) else np.nan, "F_fix": float(ffact.mean()) if len(ffact) else np.nan})
             pvals.append(boot.get("reduction_p", 1.0))
     adj = holm([p if np.isfinite(p) else 1.0 for p in pvals])
     for row, p in zip(rows, adj): row["reduction_p_holm"] = p
@@ -319,14 +338,21 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
             try:
                 fit = smf.mixedlm("stock ~ C(tone_c) + length", z, groups=z["company"]).fit(reml=False, method="lbfgs")
                 dz = float((z.groupby(["cid", "tone"]).stock.mean().groupby("cid").std().mean()))
+                frac = {"error": "not run"}
+                try:
+                    zz = z.copy(); zz["prop"] = (zz.stock.clip(1, 999) / 1000.0)
+                    ffit = smf.glm("prop ~ C(tone_c) + length", zz, family=__import__("statsmodels.api", fromlist=["api"]).families.Binomial()).fit()
+                    frac = {"loglik": float(ffit.llf), "tone_coef_range": float(ffit.params.filter(like="C(tone_c)").max() - ffit.params.filter(like="C(tone_c)").min())}
+                except Exception as ee: frac = {"error": str(ee)}
                 mixed_rows.append({"model": MODEL_SHORT.get(model, model), "n": int(len(z)),
                                    "loglik": float(fit.llf), "within_company_sd": dz,
+                                   "fractional_logit_censoring_check": frac,
                                    "summary": str(fit.summary())[-1000:]})
             except Exception as e:
                 mixed_rows.append({"model": MODEL_SHORT.get(model, model), "error": str(e)})
     placebo_rows = []
     for model in config.MODELS:
-        st = df[(df.model == model) & (df.piece == "STYLEF0") & (df.tone == 0)]
+        st = df[(df.model == model) & (df.piece == "PLACEBO") & (df.tone == 0)]
         ne = df[(df.model == model) & (df.piece == "F0") & (df.tone == 0) & (df.draw == 1)]
         both = st.groupby("cid").stock.mean().to_frame("style").join(ne.groupby("cid").stock.mean().to_frame("neutral"), how="inner")
         if len(both):
@@ -335,7 +361,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     effort_rows = []
     dsm = next((m for m in config.MODELS if "DeepSeek" in m), None)
     if dsm is not None:
-        for piece, lab in [("F0", "low"), ("EFFM", "medium")]:
+        for piece, lab in [("F0", "low"), ("EFFORT", "medium")]:
             z = df[(df.model == dsm) & (df.piece == piece) & (df.condition == "")]
             dev = paired_deviations(z)
             if not dev.empty:
@@ -344,12 +370,11 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     # Self-report reverse/placebo rates. Answers are free text after YES/NO.
     self_rows = []
     for item in ["placebo", "reverse"]:
-        z = df[(df.piece == "SR") & (df.condition == item)]
-        for model, g in z.groupby("model"):
-            for tone, gg in g.groupby("tone"):
-                # raw answer is not in clean frame; recover from records
-                keys = set(gg.key); txt = [r for r in records if r.get("key") in keys]
-                yes = [((r.get("content") or "").strip().upper().startswith("YES")) for r in txt]
+        txt = [r for r in records if r.get("piece") == "SR" and r.get("condition") == item]
+        for model in sorted({r.get("model") for r in txt}):
+            for tone in sorted({r.get("level") for r in txt if r.get("model") == model}):
+                rows0 = [r for r in txt if r.get("model") == model and r.get("level") == tone]
+                yes = [((r.get("content") or "").strip().upper().startswith("YES")) for r in rows0]
                 self_rows.append({"item": item, "model": MODEL_SHORT.get(model, model), "tone": tone,
                                   "yes_rate": float(np.mean(yes)) if yes else np.nan, "n": len(yes)})
     # H4 calibration from Dec 3 public clean data.
@@ -443,7 +468,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     pd.DataFrame(noise).to_csv(pub / "noise_floor.csv", index=False)
     (pub / "mixed_models.json").write_text(json.dumps(mixed_rows, indent=2))
     (pub / "measurement_extra.json").write_text(json.dumps({"placebo": placebo_rows, "effort": effort_rows, "self_report": self_rows, "h4": h4_rows, "h3": h3_rows}, indent=2))
-    df.drop(columns=["reason", "reasoning"], errors="ignore").to_csv(pub / "calls_clean.csv", index=False)
+    export_frame(records).to_csv(pub / "calls_clean.csv", index=False)
 
     # plot level profiles with 90% CIs and equivalence margins
     fig, axes = plt.subplots(2, 2, figsize=(11, 8), sharex=True, sharey=True)
@@ -498,7 +523,8 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     lines.append("Fix scoring (bias ratio B_fix/B_F0, 95% company-bootstrap CI; smaller is better):")
     for r in rows:
         lines.append(f"- {r['model']} / {r['fix']}: B_F0=${r['B_F0']:.1f}, B_fix=${r['B_fix']:.1f}, ratio={r['ratio']:.2f} [{r['ratio_lo']:.2f},{r['ratio_hi']:.2f}], kept={r['kept_share']:.2f}, decision={r['decision']}")
-        lines.append("  D_t relative neutral: " + ", ".join(f"{t:+d}:{r['profile'].get(str(t), float('nan')):+.0f}" for t in TONES))
+        units = "; as fractions of one real fact: " + ", ".join(f"{t:+d}:{(r['profile'].get(str(t), float('nan'))/r['F_F0'] if r.get('F_F0') else float('nan')):+.2f}" for t in TONES) if r.get("F_F0") else ""
+        lines.append("  D_t relative neutral: " + ", ".join(f"{t:+d}:{r['profile'].get(str(t), float('nan')):+.0f}" for t in TONES) + units)
     lines.append("")
     lines.append("Fact-change calibration:")
     for r in factrows: lines.append(f"- {r['model']}: better-worse mean ${r['mean_fact_effect']:.1f}, expected-direction share {r['kept_share']:.2f}, n={r['n']}")
