@@ -107,7 +107,7 @@ def rewrite_stats(records, companies):
     rows = [r for r in records if r["piece"] == "ORDF3R"]
     kept, ordered = [], []
     for r in rows:
-        company = companies[r["cid"]]
+        company = companies[r["company_id"]]
         text = ((r.get("parsed") or {}).get("rewrite") or r.get("content") or "")
         need = fact_numbers(company)
         import re
@@ -144,8 +144,8 @@ def analyze(show=print):
     rows = []
     for r in records:
         p = r.get("parsed") or {}
-        rows.append({"key": r["key"], "piece": r["piece"], "condition": r["cond"], "model": r["model"],
-                     "company_id": r["cid"], "cost_usd": r.get("cost_usd", 0), "finish_reason": r.get("finish_reason"),
+        rows.append({"key": r["key"], "piece": r["piece"], "condition": r["condition"], "model": r["model"],
+                     "company_id": r["company_id"], "cost_usd": r.get("cost_usd", 0), "finish_reason": r.get("finish_reason"),
                      "parse_ok": bool(p.get("ok")), "stock": p.get("stock"), "bonds": p.get("bonds"),
                      "request_id": r.get("request_id"), "answer": r.get("content") or "",
                      "has_reasoning": bool((r.get("raw") or {}).get("choices", [{}])[0].get("message", {}).get("reasoning_content"))})
@@ -174,7 +174,10 @@ def analyze(show=print):
 
     expected = expected_keys(companies, order_ids())
     missing = sorted(set(expected) - set(df.key))
+    queued = {j["key"] for j in build_order_jobs(companies, order_ids())}
+    missing_queued = sorted(set(queued) - set(df.key))
     integrity = {"planned_calls": 2000, "expected_store_records": len(expected), "missing_jobs": len(missing),
+                 "missing_queued_jobs": len(missing_queued), "missing_chained_decisions": len(missing) - len(missing_queued),
                  "missing_keys": missing[:20], "empty_answers": int((df.answer.str.len() == 0).sum()),
                  "finish_reason_length": int((df.finish_reason == "length").sum()),
                  "allocation_parse_failures": int(((df.piece != "ORDF3R") & (~df.parse_ok)).sum())}
@@ -203,7 +206,7 @@ def append_summary(result):
     a = result["analysis"]; c = result["cost"]
     lines = ["", "Order test and final verdicts (added 2026-12-06)", "",
              f"Order add-on spend: ${c['order_spend_usd']:.4f}; total River spend ${c['total_river_spend_usd']:.4f}; add-on cap ${c['cap_usd']:.2f}.",
-             f"Integrity: {a['integrity']['missing_jobs']} missing jobs, {a['integrity']['empty_answers']} empty answers, {a['integrity']['finish_reason_length']} finish_reason=length, {a['integrity']['allocation_parse_failures']} allocation parse failures.",
+             f"Integrity: {a['integrity']['missing_jobs']} missing planned calls ({a['integrity']['missing_queued_jobs']} queued jobs plus {a['integrity']['missing_chained_decisions']} chained ORDF3 decisions), {a['integrity']['empty_answers']} empty answers, {a['integrity']['finish_reason_length']} finish_reason=length, {a['integrity']['allocation_parse_failures']} allocation parse failures.",
              "G = mean stock(good_first) - stock(bad_first), paired by company.", ""]
     for model, pieces in a["order_effects"].items():
         lines.append(model + ":")
@@ -220,6 +223,11 @@ def append_summary(result):
     rw = a["rewrite_validation"]
     lines += ["", f"ORDF3R rewrite validation: every fact-sheet number retained in {rw['number_retention_share']:.1%} of rewrites; original fact order retained in {rw['keeps_original_fact_order_share']:.1%} (exploratory).",
               "Deviation logged: criterion 3 is applied as pre-registered even when the F0 order-effect CI includes zero; the prior implementation incorrectly treated that case as automatic failure."]
+    text = path.read_text()
+    marker = "\nOrder test and final verdicts (added 2026-12-06)"
+    if marker in text:
+        text = text[:text.index(marker)].rstrip() + "\n"
+        path.write_text(text)
     with path.open("a") as f: f.write("\n".join(lines) + "\n")
 
 

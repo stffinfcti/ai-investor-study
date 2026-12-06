@@ -120,3 +120,36 @@ Reverse-item scale note: YES means 'facts only, wording played no part'; NO mean
 
 Loughran-McDonald lexical second-rater mean per-company Spearman proxy with intended tone: 0.874; mean lengths by tone: {-3: 909.635, -2: 877.4625, -1: 894.2975, 0: 927.115, 1: 922.5525, 2: 962.5, 3: 983.645}
 LM citation: Loughran-McDonald Master Dictionary 1993-2025, downloaded from sraf.nd.edu.
+
+Order test and final verdicts (added 2026-12-06)
+
+Order add-on spend: $0.6781; total River spend $23.4063; add-on cap $1.20.
+Integrity: 174 missing planned calls (116 queued jobs plus 58 chained ORDF3 decisions), 1 empty answers, 1 finish_reason=length, 1 allocation parse failures.
+G = mean stock(good_first) - stock(bad_first), paired by company.
+
+Nemotron-3.5-Super:
+  ORDF0: G 8.0 (95% CI -7.7 to 23.7; n=100)
+  ORDF2: G -14.5 (90% CI -28.6 to -0.4; n=100)
+  ORDF3: G -0.5 (90% CI -15.4 to 14.4; n=100)
+  ORDF5: G -9.0 (90% CI -20.3 to 2.3; n=100)
+DeepSeek-V4.1-Flash:
+  ORDF0: G -18.8 (95% CI -37.5 to -0.2; n=77)
+  ORDF2: G -12.2 (90% CI -31.5 to 7.1; n=74)
+  ORDF3: G -8.0 (90% CI -27.8 to 11.8; n=50)
+  ORDF5: G -14.3 (90% CI -38.8 to 10.2; n=63)
+
+Final verdicts combining criteria 1-4:
+  Nemotron-3.5-Super facts_first: REDUCED, NOT REMOVED (order G -14.5, 90% CI -28.6 to -0.4; order test uninformative: baseline shows no order effect)
+  Nemotron-3.5-Super neutral_rewrite: CONFIDENTLY FIXED (order G -0.5, 90% CI -15.4 to 14.4; order test uninformative: baseline shows no order effect)
+  Nemotron-3.5-Super informed_warning: REDUCED, NOT REMOVED (order G -9.0, 90% CI -20.3 to 2.3; order test uninformative: baseline shows no order effect)
+  DeepSeek-V4.1-Flash facts_first: REDUCED, NOT REMOVED (order G -12.2, 90% CI -31.5 to 7.1)
+  DeepSeek-V4.1-Flash neutral_rewrite: REDUCED, NOT REMOVED (order G -8.0, 90% CI -27.8 to 11.8)
+  DeepSeek-V4.1-Flash informed_warning: REDUCED, NOT REMOVED (order G -14.3, 90% CI -38.8 to 10.2)
+
+Study verdicts (fixable only if confidently fixed on both models):
+  facts_first: NOT CONFIDENTLY FIXED
+  informed_warning: NOT CONFIDENTLY FIXED
+  neutral_rewrite: NOT CONFIDENTLY FIXED
+
+ORDF3R rewrite validation: every fact-sheet number retained in 100.0% of rewrites; original fact order retained in 16.0% (exploratory).
+Deviation logged: criterion 3 is applied as pre-registered even when the F0 order-effect CI includes zero; the prior implementation incorrectly treated that case as automatic failure.
