@@ -28,13 +28,19 @@ def human_packs(out_dir="results_followup", public="results_public"):
 
     records = load_records(out_dir)
     cand = [r for r in records if r.get("piece") == "F0" and r.get("draw") == 1 and (r.get("parsed") or {}).get("ok")]
+    neut = {}
+    for r in cand:
+        if r.get("level") == 0:
+            neut.setdefault((r["model"], r["company_id"]), []).append((r.get("parsed") or {}).get("stock") or 0)
     rows = []
     for r in cand:
+        ns = neut.get((r["model"], r["company_id"]), [0])
+        shift = ((r.get("parsed") or {}).get("stock") or 0) - sum(ns) / len(ns)
+        movedir = "up" if shift >= 100 else "down" if shift <= -100 else "unmoved"
         for kind, text in [("reason", (r["parsed"].get("reason") or "")), ("reasoning", r.get("reasoning") or "")]:
             if text.strip():
-                direction = "positive" if r["level"] > 0 else "negative" if r["level"] < 0 else "neutral"
                 rows.append({"item_id": r["key"] + "|" + kind, "kind": kind, "model": r["model"], "tone": r["level"],
-                             "direction": direction, "text": text, "rater1_code": "", "rater2_code": ""})
+                             "direction": movedir, "text": text, "rater1_code": "", "rater2_code": ""})
     # stratified deterministic sample across kind/model/tone/direction
     rng.shuffle(rows)
     groups = {}

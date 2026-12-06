@@ -532,6 +532,12 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         proj = json.loads(Path(out_dir, "cost_projection.json").read_text())
         lines.append(f"Budget-gate drops: {proj.get('drops', [])}; projected total was ${proj.get('projected_total_usd', 0):.2f}.")
     except Exception: pass
+    exp = export_frame(records)
+    parse_bad = exp[exp.piece.isin(["F0","F2","F3","F4","F5","FCF0","FCF2","FCF3","FCF5","ORDF0","ORDF2","ORDF3","ORDF5","PLACEBO","EFFORT"]) & (exp.parse_ok != True)]
+    empty_final = sum(not (r.get("content") or "").strip() for r in records)
+    truncated = sum(r.get("finish_reason") == "length" for r in records)
+    lines.append(f"Completion/integrity: empty final answers={empty_final}, finish_reason=length={truncated}, invalid parsed allocations={len(parse_bad)}.")
+    lines.append("Records by piece: " + ", ".join(f"{k}={v}" for k,v in sorted(exp.piece.value_counts().to_dict().items())))
     lines.append("")
     lines.append("Fix scoring (bias ratio B_fix/B_F0, 95% company-bootstrap CI; smaller is better):")
     for r in rows:
