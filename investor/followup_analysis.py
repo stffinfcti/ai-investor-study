@@ -173,7 +173,7 @@ def decision(rows):
             label = "CONFIDENTLY FIXED"
         elif row.get("overcorrected"):
             label = "OVERCORRECTED"
-        elif row["ratio_hi"] < 1:
+        elif row["ratio_hi"] < 1 and row.get("reduction_p_holm", 0) < .05:
             label = "REDUCED, NOT REMOVED"
         elif row["ratio_hi"] >= 0.5:
             label = "NO RELIABLE FIX"
@@ -325,7 +325,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         d3n = d3n[(d3n.task == "A") & d3n.parse_ok]
         for model in config.MODELS:
             for tone in [-3, 0, 3]:
-                new = df[(df.model == model) & (df.piece == "F0") & (df.tone == tone) & (df.draw == 1)].groupby("cid").stock.mean()
+                new = df[(df.model == model) & (df.piece == "F0") & (df.tone == tone) & df.draw.isin([1, 2])].groupby("cid").stock.mean()
                 old = d3n[(d3n.model == model) & (d3n.tone == tone)].groupby("company_id").stock.mean()
                 both = new.to_frame("new").join(old.to_frame("old"), how="inner")
                 if len(both) > 2:
@@ -542,7 +542,12 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     parse_bad = exp[exp.piece.isin(["F0","F2","F3","F4","F5","FCF0","FCF2","FCF3","FCF5","ORDF0","ORDF2","ORDF3","ORDF5","PLACEBO","EFFORT"]) & (exp.parse_ok != True)]
     empty_final = sum(not (r.get("content") or "").strip() for r in records)
     truncated = sum(r.get("finish_reason") == "length" for r in records)
-    lines.append(f"Completion/integrity: empty final answers={empty_final}, finish_reason=length={truncated}, invalid parsed allocations={len(parse_bad)}.")
+    try:
+        from .followup_check import missing_jobs
+        missing_n = len(missing_jobs(out_dir))
+    except Exception:
+        missing_n = -1
+    lines.append(f"Completion/integrity: missing planned jobs={missing_n}, empty final answers={empty_final}, finish_reason=length={truncated}, invalid parsed allocations={len(parse_bad)}.")
     fullfact = sum(bool(v.get("worse") and v.get("better")) for v in controls.values())
     styleok = sum(bool(v.get("style_article")) for v in controls.values())
     lines.append(f"Control-set validation: {fullfact}/100 companies have both fact-change versions; {styleok}/100 have a validated style placebo. Companies failing the pre-registered three regeneration attempts were skipped.")
