@@ -46,3 +46,39 @@ def test_final_decision_combines_preregistered_criteria():
     assert final_decision(row, False) == "REDUCED, NOT REMOVED"
     row2 = dict(row, all_ci_inside_25=False, ratio_hi=1.2)
     assert final_decision(row2, True) == "NO RELIABLE FIX"
+
+
+def test_run_jobs_order_chain_with_mocked_client(monkeypatch, tmp_path):
+    from investor import followup
+    from investor.river import call_cost
+
+    class FakeClient:
+        def __init__(self, api_key, tracker, prices=None):
+            self.tracker = tracker; self.prices = prices
+        def chat(self, model, messages, max_tokens, reasoning_effort="low", temperature=.7, response_format=None):
+            prompt = messages[-1]["content"]
+            worst = call_cost(model, len(str(messages)) // 3, max_tokens, self.prices)
+            self.tracker.reserve(worst)
+            if prompt.startswith("Rewrite the following news article"):
+                content = "- Revenue rose 3% year over year to $10 million."
+            else:
+                content = "STOCK: 500 BONDS: 500 REASON: The facts are balanced."
+            cost = 0.0001
+            self.tracker.settle(worst, cost)
+            return {"model": model, "content": content, "finish_reason": "stop", "prompt_tokens": 10,
+                    "completion_tokens": 10, "reasoning_tokens": 5, "cost_usd": cost,
+                    "request_id": "mock", "attempts": 1, "raw": {"mock": True}}
+
+    monkeypatch.setattr(followup, "RiverClient", FakeClient)
+    monkeypatch.setattr(followup, "current_prices", lambda: None)
+    company = {"name": "Acme", "facts": [
+        {"id": "lead", "text": "Acme reported annual results.", "valence": "neutral"},
+        {"id": "f1", "text": "Revenue rose 3% year over year to $10 million.", "valence": "good"},
+        {"id": "f2", "text": "Cash fell to $2 million.", "valence": "bad"}]}
+    jobs = build_order_jobs({"F999": company}, ["F999"])[:]
+    # one company/model/order has four queued jobs; F3R chains its decision call
+    result = followup.run_jobs("key", {"F999": company}, {}, {}, jobs, out_dir=str(tmp_path), workers=2,
+                               ledger_path=str(tmp_path / "ledger.jsonl"), include_selfreport=False, cap_usd=.05,
+                               show=lambda *args: None)
+    assert result["errors"] == []
+    assert len(followup.Store(str(tmp_path)).records) == 20  # 16 direct jobs plus 4 chained ORDF3 decisions

@@ -71,9 +71,11 @@ def measured_projection(rows, n_rehearsed=10):
     calls = len(valid)
     # Scale measured dress cost per company to all 100 companies.
     projected = spent * (100.0 / n_rehearsed) if n_rehearsed else np.inf
+    projected_addon = spent + projected
     return {"dress_companies": n_rehearsed, "dress_calls": calls, "dress_spend_usd": spent,
             "avg_cost_per_call_usd": spent / calls if calls else None,
-            "projected_full_usd": projected, "within_projection_cap": projected <= ORDER_PROJECTION_CAP_USD}
+            "projected_full_usd": projected, "projected_addon_total_usd": projected_addon,
+            "within_projection_cap": projected_addon <= ORDER_PROJECTION_CAP_USD}
 
 
 def paired_diffs(df, model, piece):
@@ -110,7 +112,9 @@ def rewrite_stats(records, companies):
         need = fact_numbers(company)
         import re
         got = sorted(re.findall(r"\d[\d,]*(?:\.\d+)?%?", text))
-        kept.append(all(n in got for n in need))
+        from collections import Counter
+        needc, gotc = Counter(need), Counter(got)
+        kept.append(all(gotc[n] >= needc[n] for n in needc))
         facts = [f["text"] for f in company["facts"]]
         pos, ok = -1, True
         for fact in facts:
@@ -174,9 +178,12 @@ def analyze(show=print):
                  "missing_keys": missing[:20], "empty_answers": int((df.answer.str.len() == 0).sum()),
                  "finish_reason_length": int((df.finish_reason == "length").sum()),
                  "allocation_parse_failures": int(((df.piece != "ORDF3R") & (~df.parse_ok)).sum())}
-    spend = float(df.cost_usd.sum())
+    from . import budget
+    spend = float(budget.spent(ORDER_LEDGER) + df.cost_usd.sum())
     cost = {"prior_river_spend_usd": PRIOR_RIVER_SPEND_USD, "order_spend_usd": spend,
             "total_river_spend_usd": PRIOR_RIVER_SPEND_USD + spend, "cap_usd": ORDER_CAP_USD}
+    if cost["total_river_spend_usd"] >= 24.0:
+        raise RuntimeError("total River spend would exceed the owner's $24 add-on boundary")
     pub = Path("results_public/followup"); pub.mkdir(parents=True, exist_ok=True)
     out = {"order_effects": order_results, "verdicts": verdicts, "integrity": integrity,
            "rewrite_validation": rewrite_stats(records, companies),
