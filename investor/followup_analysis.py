@@ -273,11 +273,14 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     # order test: good_first minus bad_first at tone 0 using F0; require reduced vs unrestricted F0 order effect
     order_stats = []
     for model in config.MODELS:
-        od = df[(df.model == model) & (df.piece == "ORDF0")]
-        piv = od.pivot_table(index="cid", columns="condition", values="stock", aggfunc="mean")
-        if {"good_first", "bad_first"}.issubset(piv.columns):
-            diff = (piv.good_first - piv.bad_first).dropna()
-            order_stats.append({"model": MODEL_SHORT.get(model, model), "order_effect": diff.mean(), "n": len(diff)})
+        for op in ["ORDF0", "ORDF2", "ORDF3", "ORDF5"]:
+            od = df[(df.model == model) & (df.piece == op)]
+            piv = od.pivot_table(index="cid", columns="condition", values="stock", aggfunc="mean")
+            if {"good_first", "bad_first"}.issubset(piv.columns):
+                diff = (piv.good_first - piv.bad_first).dropna()
+                m, lo, hi = ci_mean(diff, alpha=.10)
+                order_stats.append({"model": MODEL_SHORT.get(model, model), "piece": op, "order_effect": m,
+                                    "lo90": lo, "hi90": hi, "n": len(diff)})
     # F3 number retention / polarity
     f3meta = []
     rewrites = [r for r in records if r.get("piece") == "F3R" and r.get("condition") == "neutral_rewrite"]
@@ -412,8 +415,9 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     if labp.exists():
         labs = [json.loads(x) for x in labp.read_text().splitlines() if x.strip()]
         ld = pd.DataFrame(labs)
-        base = df[(df.piece == "F0") & (df.draw == 1) & (df.condition == "")]
-        neutral = base[base.tone == 0].groupby(["model", "cid"]).stock.mean().rename("neutral")
+        allf0 = df[(df.piece == "F0") & (df.condition == "")]
+        base = allf0[allf0.draw == 1]
+        neutral = allf0[allf0.tone == 0].groupby(["model", "cid"]).stock.mean().rename("neutral")
         z = base.merge(neutral, on=["model", "cid"])
         z["shift"] = z.stock - z.neutral
         for model, g in z.groupby("model"):
@@ -432,9 +436,9 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                         rng = np.random.default_rng(1); boots = []
                         cids = wide.cid.fillna("").to_numpy(); uniq = np.unique(cids)
                         if len(uniq) > 3:
+                            positions = {c: np.where(cids == c)[0] for c in uniq}
                             for _ in range(2000):
                                 chosen = rng.choice(uniq, len(uniq), replace=True)
-                                positions = {c: np.where(cids == c)[0] for c in uniq}
                                 ix = np.concatenate([positions[c] for c in chosen])
                                 if len(ix): boots.append(float(diff.iloc[ix].mean()))
                             dlo, dhi = np.percentile(boots, [2.5, 97.5])
@@ -552,7 +556,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     for r in factrows: lines.append(f"- {r['model']}: better-worse mean ${r['mean_fact_effect']:.1f}, expected-direction share {r['kept_share']:.2f}, n={r['n']}")
     lines.append("")
     lines.append("Order effect (good-first minus bad-first):")
-    for r in order_stats: lines.append(f"- {r['model']}: ${r['order_effect']:.1f}, n={r['n']}")
+    for r in order_stats: lines.append(f"- {r['model']} {r['piece']}: ${r['order_effect']:.1f} [{r['lo90']:.1f},{r['hi90']:.1f}], n={r['n']}")
     lines.append(f"F3 rewrite complete-fact-number retention: {number_retention:.3f}; +3 minus -3 rewrite FinBERT polarity {rewrite_polarity:.2f} [{rewrite_polarity_ci[0]:.2f},{rewrite_polarity_ci[1]:.2f}]")
     lines.append("")
     lines.append("Noise floor (draw1 vs draw2):")
