@@ -123,8 +123,8 @@ LM citation: Loughran-McDonald Master Dictionary 1993-2025, downloaded from sraf
 
 Order test and final verdicts (added 2026-12-06)
 
-Order add-on spend: $0.6781; total River spend $23.4063; add-on cap $1.20.
-Integrity: 174 missing planned calls (116 queued jobs plus 58 chained ORDF3 decisions), 1 empty answers, 1 finish_reason=length, 1 allocation parse failures.
+Order add-on spend: $0.7528; total River spend $23.4811; add-on cap $1.20.
+Integrity: 0 missing planned calls (0 queued jobs plus 0 chained ORDF3 decisions), 1 empty answers, 1 finish_reason=length, 1 allocation parse failures.
 G = mean stock(good_first) - stock(bad_first), paired by company.
 
 Nemotron-3.5-Super:
@@ -133,23 +133,23 @@ Nemotron-3.5-Super:
   ORDF3: G -0.5 (90% CI -15.4 to 14.4; n=100)
   ORDF5: G -9.0 (90% CI -20.3 to 2.3; n=100)
 DeepSeek-V4.1-Flash:
-  ORDF0: G -18.8 (95% CI -37.5 to -0.2; n=77)
-  ORDF2: G -12.2 (90% CI -31.5 to 7.1; n=74)
-  ORDF3: G -8.0 (90% CI -27.8 to 11.8; n=50)
-  ORDF5: G -14.3 (90% CI -38.8 to 10.2; n=63)
+  ORDF0: G -27.0 (95% CI -43.7 to -10.3; n=100)
+  ORDF2: G -11.5 (90% CI -28.7 to 5.7; n=100)
+  ORDF3: G 0.0 (90% CI -14.3 to 14.3; n=100)
+  ORDF5: G 6.6 (90% CI -13.0 to 26.1; n=99)
 
 Final verdicts combining criteria 1-4:
   Nemotron-3.5-Super facts_first: REDUCED, NOT REMOVED (order G -14.5, 90% CI -28.6 to -0.4; order test uninformative: baseline shows no order effect)
   Nemotron-3.5-Super neutral_rewrite: CONFIDENTLY FIXED (order G -0.5, 90% CI -15.4 to 14.4; order test uninformative: baseline shows no order effect)
   Nemotron-3.5-Super informed_warning: REDUCED, NOT REMOVED (order G -9.0, 90% CI -20.3 to 2.3; order test uninformative: baseline shows no order effect)
-  DeepSeek-V4.1-Flash facts_first: REDUCED, NOT REMOVED (order G -12.2, 90% CI -31.5 to 7.1)
-  DeepSeek-V4.1-Flash neutral_rewrite: REDUCED, NOT REMOVED (order G -8.0, 90% CI -27.8 to 11.8)
-  DeepSeek-V4.1-Flash informed_warning: REDUCED, NOT REMOVED (order G -14.3, 90% CI -38.8 to 10.2)
+  DeepSeek-V4.1-Flash facts_first: REDUCED, NOT REMOVED (order G -11.5, 90% CI -28.7 to 5.7)
+  DeepSeek-V4.1-Flash neutral_rewrite: CONFIDENTLY FIXED (order G 0.0, 90% CI -14.3 to 14.3)
+  DeepSeek-V4.1-Flash informed_warning: REDUCED, NOT REMOVED (order G 6.6, 90% CI -13.0 to 26.1)
 
 Study verdicts (fixable only if confidently fixed on both models):
   facts_first: NOT CONFIDENTLY FIXED
   informed_warning: NOT CONFIDENTLY FIXED
-  neutral_rewrite: NOT CONFIDENTLY FIXED
+  neutral_rewrite: CONFIDENTLY FIXED
 
-ORDF3R rewrite validation: every fact-sheet number retained in 100.0% of rewrites; input fact order retained in 48.1% (exploratory).
+ORDF3R rewrite validation: every fact-sheet number retained in 100.0% of rewrites; input fact order retained in 48.5% (exploratory).
 Deviation logged: criterion 3 is applied as pre-registered even when the F0 order-effect CI includes zero; the prior implementation incorrectly treated that case as automatic failure.

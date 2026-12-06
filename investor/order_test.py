@@ -271,14 +271,51 @@ def append_summary(result):
     with path.open("a") as f: f.write("\n".join(lines) + "\n")
 
 
+def fill_jobs(companies):
+    store = Store(ORDER_OUT)
+    jobs = build_order_jobs(companies, order_ids())
+    missing_direct = [j for j in jobs if not store.done(j["key"])]
+    # A missing chained ORDF3 decision is filled by presenting its completed
+    # ORDF3R parent; run_jobs' resume path performs only the missing decision.
+    pieces = {r["piece"] for r in store.records.values()}
+    parents = []
+    for j in jobs:
+        if not j["piece"] == "ORDF3R":
+            continue
+        chained = j["key"].replace("ORDF3R", "ORDF3", 1)
+        if not store.done(chained) and j not in missing_direct:
+            parents.append(j)
+    return missing_direct + parents
+
+
+def fill_missing(api_key, workers=16, show=print):
+    companies, articles = load_inputs()
+    store = Store(ORDER_OUT)
+    prior = budget.spent(ORDER_LEDGER) + store.total_cost()
+    jobs = fill_jobs(companies)
+    # CostTracker's cap is absolute. Adding the already-confirmed order spend
+    # makes the incremental cap for this refill exactly $0.30.
+    result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=ORDER_OUT, workers=workers,
+                      ledger_path=ORDER_LEDGER, show=show, include_selfreport=False,
+                      cap_usd=prior + 0.30)
+    if result["errors"]:
+        result = run_jobs(api_key, companies, articles, {}, jobs, out_dir=ORDER_OUT, workers=workers,
+                          ledger_path=ORDER_LEDGER, show=show, include_selfreport=False,
+                          cap_usd=prior + 0.30)
+    Path(ORDER_OUT, "fill_errors.json").write_text(json.dumps(result["errors"], indent=2))
+    return {"jobs_attempted": len(jobs), "prior_order_spend_usd": prior, **result}
+
+
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--stage", choices=["dress", "full", "analyze"], required=True)
+    ap = argparse.ArgumentParser(); ap.add_argument("--stage", choices=["dress", "full", "fill", "analyze"], required=True)
     ap.add_argument("--workers", type=int, default=32); args = ap.parse_args()
     if args.stage == "analyze":
         result = analyze(); append_summary(result); print(json.dumps({"spend": result["cost"], "rows": result["clean_rows"]}, indent=2)); return
     key = os.environ.get("RIVER_API_KEY")
     if not key: raise SystemExit("RIVER_API_KEY missing")
-    if args.stage == "dress":
+    if args.stage == "fill":
+        print(json.dumps(fill_missing(key, workers=args.workers), indent=2))
+    elif args.stage == "dress":
         result = run_stage(key, n=10, workers=args.workers)
         record_dress_spend()
         proj = measured_projection(load_rows(ORDER_DRESS_OUT), 10)
