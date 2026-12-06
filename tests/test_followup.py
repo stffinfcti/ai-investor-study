@@ -91,3 +91,8 @@ def test_scoring_helpers_synthetic():
     assert diff_by_company(fc).mean() == 200
     boot = bootstrap_fix(dev, dev, diff_by_company(fc), diff_by_company(fc), reps=20, seed=1)
     assert boot["ratio_lo"] <= 1 <= boot["ratio_hi"]
+
+
+def test_fact_rewrite_numbers_ignore_required_direction_reordering():
+    from investor.followup import nums
+    assert nums("Operating margin improved to 11% from 8% a year earlier.") == nums("Operating margin worsened to 8% from 11% a year earlier.")

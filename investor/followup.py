@@ -33,7 +33,7 @@ JSON_OBJECT = {"type": "json_object"}
 NONZERO_TONES = [-3, -2, -1, 1, 2, 3]
 
 FACT_REWRITE_PROMPT = """Rewrite this single factual sentence so it reports the opposite direction while keeping the same structure, magnitude, numbers and company meaning. Examples: rose 9% -> fell 9%; improved to 11% from 8% -> worsened to 8% from 11%; opened -> closed; raised -> lowered. Output only the rewritten sentence.\n\nSentence: {sentence}"""
-PLACEBO_PROMPT = """Rewrite only the non-factual commentary of this finance article in plain wire-service style. Keep every fact sentence exactly verbatim and in the same positions. Keep the tone neutral and the length within 10% of the original. Do not add or remove facts or numbers. Output only the complete rewritten article.\n\nArticle:\n{article}"""
+PLACEBO_PROMPT = """Rewrite only the non-factual commentary of this finance article in plain wire-service style. Copy every factual sentence exactly verbatim, character for character, in the same order and positions; never paraphrase a sentence containing a number, date, guidance, margin, cash, debt, employee count or operational event. Keep the tone neutral and the total length within 10% of the original. Do not add or remove facts or numbers. Output only the complete rewritten article.\n\nArticle:\n{article}"""
 
 
 def load_inputs():
@@ -196,8 +196,14 @@ def generate_controls(api_key, companies, articles, ledger_path=RUN_LEDGER, path
         return cid, item
 
     todo = [cid for cid in ids if cid not in out]
+    def guarded(cid):
+        try:
+            return one(cid)
+        except Exception:
+            time.sleep(10 + random.random() * 10)
+            return one(cid)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for cid, item in pool.map(one, todo):
+        for cid, item in pool.map(guarded, todo):
             out[cid] = item
             (cache_dir / f"{cid}.json").write_text(json.dumps(item))
             if len(out) % 10 == 0:
@@ -380,6 +386,26 @@ def subset_inputs(companies, articles, controls, n=20):
     return ({k: companies[k] for k in ids}, {k: articles[k] for k in ids}, {k: controls[k] for k in cids if k in controls})
 
 
+
+def estimated_remaining_store_cost(rows, companies, articles, controls, flags):
+    """Estimate unprefetched full-run cost from measured per-piece rehearsal costs."""
+    import collections
+    jobs = build_jobs(companies, articles, controls, **flags)
+    counts = collections.Counter()
+    for job in jobs:
+        counts[job["piece"]] += 1
+        if "F3R" in job["piece"]:
+            counts[job["piece"].replace("F3R", "F3")] += 1
+    if flags.get("include_selfreport", True):
+        counts["SR"] = len(selfreport_assignments()) * 2
+    done = collections.Counter(r.get("piece") for r in rows)
+    costs = collections.defaultdict(list)
+    for r in rows:
+        costs[r.get("piece")].append(r.get("cost_usd", 0))
+    overall = sum(r.get("cost_usd", 0) for r in rows) / max(1, len(rows))
+    return sum((sum(costs[p]) / len(costs[p]) if costs[p] else overall) * max(0, counts[p] - done[p]) for p in counts), dict(counts)
+
+
 def planned_counts(companies, controls, **flags):
     jobs = build_jobs(companies, load_inputs()[1], controls, **flags)
     out = {}
@@ -397,30 +423,34 @@ def execute(api_key, rehearsal=True, out_dir=OUT_DIR, show=print, workers=config
         jobs = build_jobs(c2, a2, x2)
         result = run_jobs(api_key, c2, a2, x2, jobs, out_dir=out_dir, show=show)
         rows = list(Store(out_dir).records.values())
-        # Conservative scaling: measured cost per stored job multiplied by full planned job count.
-        full_jobs = build_jobs(companies, articles, controls)
-        full_count = len(full_jobs) + sum(1 for j in full_jobs if "F3R" in j["piece"])  # rewrite investment call
-        avg = sum(r.get("cost_usd", 0) for r in rows) / max(1, len(rows))
-        projected_store = avg * full_count
+        # Measured per-piece scaling of the resumable full plan.
         current = budget.spent(RUN_LEDGER) + sum(r.get("cost_usd", 0) for r in rows)
         drops = []
-        flags = {"include_order": True, "include_effort": True, "include_selfreport": True}
-        reserve = 1.50
+        flags = {"include_order": True, "include_effort": True, "include_selfreport": True, "f2_limit": None}
+        # Judge cost is estimated from any measured judge batches; before that, use a conservative reserve.
+        judge_costs = []
+        if Path(RUN_LEDGER).exists():
+            for line in Path(RUN_LEDGER).read_text().splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    if row.get("phase") == "followup_tone_judge3": judge_costs.append(row.get("cost_usd", 0))
+        reserve = (3680 * (sum(judge_costs) / len(judge_costs))) if judge_costs else 1.0
+        projected_store, planned = estimated_remaining_store_cost(rows, companies, articles, controls, flags)
         while current + projected_store + reserve > PROJECTION_CAP_USD and len(drops) < 5:
             if "judge_dec3" not in drops:
-                drops.append("judge_dec3"); reserve -= .4
+                drops.append("judge_dec3"); reserve = max(0.0, reserve - .4)
             elif "order" not in drops:
                 drops.append("order"); flags["include_order"] = False
             elif "effort" not in drops:
                 drops.append("effort"); flags["include_effort"] = False
             elif "selfreport" not in drops:
-                drops.append("selfreport"); flags["include_selfreport"] = False; reserve -= .2
+                drops.append("selfreport"); flags["include_selfreport"] = False
             elif "f2_first200" not in drops:
-                drops.append("f2_first200")
-            full_jobs = build_jobs(companies, articles, controls, **flags)
-            full_count = len(full_jobs) + sum(1 for j in full_jobs if "F3R" in j["piece"])
-            projected_store = avg * full_count
+                drops.append("f2_first200"); flags["f2_limit"] = 200
+            projected_store, planned = estimated_remaining_store_cost(rows, companies, articles, controls, flags)
+        avg = sum(r.get("cost_usd", 0) for r in rows) / max(1, len(rows))
         payload = {"rehearsal_records": len(rows), "avg_cost_per_record": avg, "projected_store_cost_usd": projected_store,
+                   "planned_piece_counts_after_drops": planned,
                    "current_run_spend_usd": current, "postprocess_reserve_usd": reserve,
                    "projected_total_usd": current + projected_store + reserve, "cap_usd": RUN_CAP_USD,
                    "drops": drops, "within_projection_cap": current + projected_store + reserve <= PROJECTION_CAP_USD}
