@@ -365,8 +365,11 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     effort_rows = []
     dsm = next((m for m in config.MODELS if "DeepSeek" in m), None)
     if dsm is not None:
+        ez = df[(df.model == dsm) & (df.piece == "EFFORT")]
+        eids = set(ez.cid)
         for piece, lab in [("F0", "low"), ("EFFORT", "medium")]:
-            z = df[(df.model == dsm) & (df.piece == piece) & (df.condition == "")]
+            z = df[(df.model == dsm) & (df.piece == piece)]
+            if piece == "F0": z = z[(z.condition == "") & z.cid.isin(eids) & (z.draw == 1)]
             dev = paired_deviations(z)
             if not dev.empty:
                 effort_rows.append({"effort": lab, "profile": {str(t): float(dev[t].mean()) for t in NONZERO if t in dev},
