@@ -372,6 +372,9 @@ def run_jobs(api_key, companies, articles, controls, jobs, out_dir=OUT_DIR, work
         try:
             return one(job)
         except Exception as e:
+            unknown = getattr(e, "unknown_charges", 0.0)
+            if unknown:
+                budget.append(path=ledger_path, phase="river_unknown_charge", key=job["key"], model=job["model"], cost_usd=unknown)
             with lock:
                 errors.append(f"{job['key']}: {str(e)[:300]}")
             return 0
