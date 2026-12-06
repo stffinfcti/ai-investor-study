@@ -100,3 +100,11 @@ def test_rewrite_order_compares_input_sequence():
            "content": "- Lead.\n- Bad fact.\n- Good fact.\n- Neutral fact.", "parsed": {"rewrite": "- Lead.\n- Bad fact.\n- Good fact.\n- Neutral fact."}}
     got = rewrite_stats([rec], {"c": company})
     assert got["keeps_input_fact_order_share"] == 1.0
+
+
+def test_paired_diffs_single_order_is_empty_not_crash():
+    df = pd.DataFrame([
+        {"model": "m", "piece": "ORDF0", "parse_ok": True, "company_id": "a", "condition": "good_first", "stock": 500},
+        {"model": "m", "piece": "ORDF0", "parse_ok": True, "company_id": "b", "condition": "good_first", "stock": 300},
+    ])
+    assert paired_diffs(df, "m", "ORDF0").empty

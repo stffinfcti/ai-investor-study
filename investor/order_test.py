@@ -87,7 +87,10 @@ def measured_projection(rows, n_rehearsed=10):
 def paired_diffs(df, model, piece):
     x = df[(df.model == model) & (df.piece == piece) & (df.parse_ok == True)]
     piv = x.pivot_table(index="company_id", columns="condition", values="stock", aggfunc="first")
+    for col in ["good_first", "bad_first"]:
+        if col not in piv: piv[col] = np.nan
     piv = piv.dropna(subset=["good_first", "bad_first"])
+    if piv.empty: return pd.Series(dtype=float)
     return piv["good_first"] - piv["bad_first"]
 
 
@@ -228,11 +231,17 @@ def append_summary(result):
         for piece in ["ORDF0", "ORDF2", "ORDF3", "ORDF5"]:
             x = pieces[piece]; ci = x["ci"]
             level = "95" if piece == "ORDF0" else "90"
-            lines.append(f"  {piece}: G {x['mean']:.1f} ({level}% CI {ci[0]:.1f} to {ci[1]:.1f}; n={x['n']})")
+            if x["mean"] is None:
+                lines.append(f"  {piece}: no paired estimate (n=0)")
+            else:
+                lines.append(f"  {piece}: G {x['mean']:.1f} ({level}% CI {ci[0]:.1f} to {ci[1]:.1f}; n={x['n']})")
     lines += ["", "Final verdicts combining criteria 1-4:"]
     for v in a["verdicts"]:
         note = f"; {v['order_note']}" if v["order_note"] else ""
-        lines.append(f"  {v['model']} {v['fix']}: {v['final_decision']} (order G {v['order_G']:.1f}, 90% CI {v['order_ci90'][0]:.1f} to {v['order_ci90'][1]:.1f}{note})")
+        if v["order_G"] is None:
+            lines.append(f"  {v['model']} {v['fix']}: {v['final_decision']} (no paired order estimate{note})")
+        else:
+            lines.append(f"  {v['model']} {v['fix']}: {v['final_decision']} (order G {v['order_G']:.1f}, 90% CI {v['order_ci90'][0]:.1f} to {v['order_ci90'][1]:.1f}{note})")
     lines += ["", "Study verdicts (fixable only if confidently fixed on both models):"]
     for k, v in a["study_verdict"].items(): lines.append(f"  {k}: {v}")
     rw = a["rewrite_validation"]
