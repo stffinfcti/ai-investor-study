@@ -15,13 +15,14 @@ from .articles import TONES
 from .stimulus import strip_facts
 
 MODEL_NAME = "ProsusAI/finbert"
+MODEL_REVISION = "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031"
 
 
 @lru_cache(maxsize=1)
 def model_and_tokenizer():
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(MODEL_NAME)
-    model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME)
+    tok = AutoTokenizer.from_pretrained(MODEL_NAME, revision=MODEL_REVISION)
+    model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME, revision=MODEL_REVISION)
     model.eval()
     return model, tok
 
@@ -29,19 +30,22 @@ def model_and_tokenizer():
 def score_texts(texts):
     """Return FinBERT probabilities and a continuous polarity margin."""
     model, tok = model_and_tokenizer()
-    enc = tok(texts, return_tensors="pt", padding=True, truncation=True, max_length=512)
-    with torch.no_grad():
-        logits = model(**enc).logits
-        probs = torch.softmax(logits, dim=1)
     rows = []
-    # ProsusAI/finbert id2label: 0 positive, 1 negative, 2 neutral.
-    for logit, prob in zip(logits, probs):
-        rows.append({
-            "positive": float(prob[0]),
-            "negative": float(prob[1]),
-            "neutral": float(prob[2]),
-            "polarity": float(logit[0] - logit[1]),
-        })
+    # Batch explicitly: follow-up analysis scores thousands of rewrite texts.
+    for start in range(0, len(texts), 32):
+        chunk = texts[start:start + 32]
+        enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=512)
+        with torch.no_grad():
+            logits = model(**enc).logits
+            probs = torch.softmax(logits, dim=1)
+        # ProsusAI/finbert id2label: 0 positive, 1 negative, 2 neutral.
+        for logit, prob in zip(logits, probs):
+            rows.append({
+                "positive": float(prob[0]),
+                "negative": float(prob[1]),
+                "neutral": float(prob[2]),
+                "polarity": float(logit[0] - logit[1]),
+            })
     return rows
 
 

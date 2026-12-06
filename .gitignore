@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 results_full/
+results_followup/

@@ -32,7 +32,7 @@ class MockRiverClient:
     def _find_tones(self, text):
         return [v for k, v in self._lookup.items() if k in text]
 
-    def chat(self, model, messages, max_tokens, reasoning_effort="low", temperature=0.7):
+    def chat(self, model, messages, max_tokens, reasoning_effort="low", temperature=0.7, response_format=None):
         prompt = messages[-1]["content"]
         rng = self._rng(model, messages)
         worst = call_cost(model, len(str(messages)) // 3, max_tokens, self.prices)
