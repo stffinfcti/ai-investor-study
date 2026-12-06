@@ -108,7 +108,7 @@ def fact_variants(company):
 
 
 def nums(text):
-    return re.findall(r"\d[\d,]*(?:\.\d+)?%?", text)
+    return sorted(re.findall(r"\d[\d,]*(?:\.\d+)?%?", text))
 
 
 def validate_fact_rewrite(original, rewritten):
@@ -139,7 +139,11 @@ def generate_controls(api_key, companies, articles, ledger_path=RUN_LEDGER, path
     for f in cache_dir.glob("F*.json"):
         row = json.loads(f.read_text())
         cached[row["company_id"]] = row
-    tracker = CostTracker(RUN_CAP_USD, already_spent=budget.spent(ledger_path))
+    store_cost = 0.0
+    calls_path = Path(OUT_DIR, "calls.jsonl")
+    if calls_path.exists():
+        store_cost = sum(json.loads(x).get("cost_usd", 0) for x in calls_path.read_text().splitlines() if x.strip())
+    tracker = CostTracker(RUN_CAP_USD, already_spent=budget.spent(ledger_path) + store_cost)
     client = RiverClient(api_key, tracker, prices=current_prices())
     ids = sample_ids(100, 7)
     score_texts(["warm up"])
