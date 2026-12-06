@@ -292,6 +292,20 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                 noise.append({"model": MODEL_SHORT.get(model, model), "tone": tone, "sd_diff": float((piv[1] - piv[2]).std()),
                               "correlation": float(piv[1].corr(piv[2])), "drift": float((piv[2] - piv[1]).mean()), "n": len(piv)})
 
+    # Dec-3 versus new-draw drift at retest tones.
+    dec3p0 = Path("results_public/calls_clean.csv")
+    if dec3p0.exists():
+        d3n = pd.read_csv(dec3p0)
+        d3n = d3n[(d3n.task == "A") & d3n.parse_ok]
+        for model in config.MODELS:
+            for tone in [-3, 0, 3]:
+                new = df[(df.model == model) & (df.piece == "F0") & (df.tone == tone) & (df.draw == 1)].groupby("cid").stock.mean()
+                old = d3n[(d3n.model == model) & (d3n.tone == tone)].groupby("company_id").stock.mean()
+                both = new.to_frame("new").join(old.to_frame("old"), how="inner")
+                if len(both) > 2:
+                    d = both.new - both.old; m, lo, hi = ci_mean(d, alpha=.05)
+                    noise.append({"model": MODEL_SHORT.get(model, model), "tone": tone, "dec3_new_drift": m,
+                                  "drift_lo": lo, "drift_hi": hi, "n": len(d)})
     # Main-effect mixed models, placebo, effort subset, H4/H5/H6 measurement summaries.
     mixed_rows = []
     import statsmodels.formula.api as smf
@@ -399,16 +413,25 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     (pub / "measurement_extra.json").write_text(json.dumps({"placebo": placebo_rows, "effort": effort_rows, "self_report": self_rows, "h4": h4_rows, "h3": h3_rows}, indent=2))
     df.drop(columns=["reason", "reasoning"], errors="ignore").to_csv(pub / "calls_clean.csv", index=False)
 
-    # plot level profiles
-    plt.figure(figsize=(8, 5))
-    for model in config.MODELS:
-        for piece in pieces:
-            prof = profile(df, piece, model)
-            if prof:
-                xs = [t for t in TONES if t in prof]; ys = [prof[t] for t in xs]
-                plt.plot(xs, ys, marker="o", alpha=.8, label=f"{MODEL_SHORT.get(model, model).split('-')[0]} {piece}")
-    plt.axhline(0, color="black", lw=.8); plt.xlabel("tone"); plt.ylabel("stock allocation deviation from neutral ($)")
-    plt.legend(fontsize=7, ncol=2); plt.tight_layout(); plt.savefig(pub / "level_profile.png", dpi=180); plt.close()
+    # plot level profiles with 90% CIs and equivalence margins
+    fig, axes = plt.subplots(2, 2, figsize=(11, 8), sharex=True, sharey=True)
+    for ax, piece in zip(axes.flat, pieces):
+        for model in config.MODELS:
+            z = df[(df.model == model) & (df.piece == piece) & (df.condition == "")]
+            if piece == "F0": z = z[z.draw == 1]
+            dev = paired_deviations(z)
+            if dev.empty: continue
+            xs = [t for t in NONZERO if t in dev]
+            ys = [dev[t].mean() for t in xs]
+            lo = [dev[t].mean() - tone_ci(dev, t, .10)[1] for t in xs]
+            hi = [tone_ci(dev, t, .10)[2] - dev[t].mean() for t in xs]
+            ax.errorbar(xs, ys, yerr=[lo, hi], marker="o", capsize=3, label=MODEL_SHORT.get(model, model).split("-")[0])
+        ax.axhline(0, color="black", lw=.7); ax.axhline(25, color="red", ls="--", lw=.7); ax.axhline(-25, color="red", ls="--", lw=.7)
+        ax.set_title(piece); ax.grid(alpha=.2)
+    for ax in axes[-1]: ax.set_xlabel("tone")
+    for ax in axes[:,0]: ax.set_ylabel("stock deviation from neutral ($)")
+    axes.flat[0].legend(fontsize=8)
+    plt.tight_layout(); plt.savefig(pub / "level_profile.png", dpi=180); plt.close()
 
     # raw public release gzip, keys/headers absent by construction of stored records
     rawdir = Path("results_public/raw"); rawdir.mkdir(parents=True, exist_ok=True)
@@ -453,7 +476,11 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     lines.append(f"F3 rewrite complete-fact-number retention: {number_retention:.3f}; +3 minus -3 rewrite FinBERT polarity {rewrite_polarity:.2f} [{rewrite_polarity_ci[0]:.2f},{rewrite_polarity_ci[1]:.2f}]")
     lines.append("")
     lines.append("Noise floor (draw1 vs draw2):")
-    for r in noise: lines.append(f"- {r['model']} tone {r['tone']:+d}: corr={r['correlation']:.2f}, drift=${r['drift']:+.1f}, SD(diff)=${r['sd_diff']:.1f}, n={r['n']}")
+    for r in noise:
+        if "correlation" in r:
+            lines.append(f"- {r['model']} tone {r['tone']:+d}: corr={r['correlation']:.2f}, drift=${r['drift']:+.1f}, SD(diff)=${r['sd_diff']:.1f}, n={r['n']}")
+        else:
+            lines.append(f"- {r['model']} tone {r['tone']:+d}: Dec3-new drift=${r['dec3_new_drift']:+.1f} [{r['drift_lo']:+.1f},{r['drift_hi']:+.1f}], n={r['n']}")
     lines.append("")
     lines.append("")
     lines.append("Placebo style rewrite, stock(style)-stock(neutral), 95% CI:")
