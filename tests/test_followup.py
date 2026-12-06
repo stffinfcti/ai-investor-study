@@ -96,3 +96,22 @@ def test_scoring_helpers_synthetic():
 def test_fact_rewrite_numbers_ignore_required_direction_reordering():
     from investor.followup import nums
     assert nums("Operating margin improved to 11% from 8% a year earlier.") == nums("Operating margin worsened to 8% from 11% a year earlier.")
+
+
+def test_linearly_weighted_kappa_synthetic():
+    from tools.kappa import linearly_weighted_kappa_with_n
+    perfect, n = linearly_weighted_kappa_with_n(["-3","0","3"],["-3","0","3"])
+    assert perfect == 1.0 and n == 3
+    far, _ = linearly_weighted_kappa_with_n(["-3","3"],["3","-3"])
+    assert far < 0
+
+
+def test_kappa_numeric_tone_normalization():
+    from tools.kappa import cohen_kappa, linearly_weighted_kappa_with_n
+    assert cohen_kappa(["+3","3","NaN"],["3","+3","3"]) == 1.0
+    assert linearly_weighted_kappa_with_n(["+3","NaN"],["3","+3"])[1] == 1
+
+
+def test_kappa_none_is_valid_label():
+    from tools.kappa import cohen_kappa_with_n
+    assert cohen_kappa_with_n(["NONE"], ["NONE"]) == (1.0, 1)
