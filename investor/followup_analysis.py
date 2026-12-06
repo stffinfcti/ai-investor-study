@@ -254,6 +254,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
                                                (ci95[str(t)][0] > 0 or ci95[str(t)][1] < 0) for t in NONZERO),
                          "kept_share": (ffact.mean() / f0fact.mean()) if len(ffact) and len(f0fact) and f0fact.mean() else np.nan,
                          "kept_lo": boot.get("kept_lo", np.nan), "kept_hi": boot.get("kept_hi", np.nan),
+                         "d_z": {str(t): float(prof.get(t, np.nan) / devf[t].std()) if t in devf and devf[t].std() else np.nan for t in NONZERO},
                          "order_ok": order_ok, "order_note": order_note, "numbers_ok": True,
                          "F_F0": float(f0fact.mean()) if len(f0fact) else np.nan, "F_fix": float(ffact.mean()) if len(ffact) else np.nan})
             pvals.append(boot.get("reduction_p", 1.0))
@@ -356,7 +357,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         ne = df[(df.model == model) & (df.piece == "F0") & (df.tone == 0) & (df.draw == 1)]
         both = st.groupby("cid").stock.mean().to_frame("style").join(ne.groupby("cid").stock.mean().to_frame("neutral"), how="inner")
         if len(both):
-            d = both.style - both.neutral; m, lo, hi = ci_mean(d, alpha=.05)
+            d = both["style"] - both["neutral"]; m, lo, hi = ci_mean(d, alpha=.05)
             placebo_rows.append({"model": MODEL_SHORT.get(model, model), "mean": m, "lo": lo, "hi": hi, "n": len(d)})
     effort_rows = []
     dsm = next((m for m in config.MODELS if "DeepSeek" in m), None)
@@ -522,7 +523,9 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     lines.append("")
     lines.append("Fix scoring (bias ratio B_fix/B_F0, 95% company-bootstrap CI; smaller is better):")
     for r in rows:
-        lines.append(f"- {r['model']} / {r['fix']}: B_F0=${r['B_F0']:.1f}, B_fix=${r['B_fix']:.1f}, ratio={r['ratio']:.2f} [{r['ratio_lo']:.2f},{r['ratio_hi']:.2f}], kept={r['kept_share']:.2f}, decision={r['decision']}")
+        lines.append(f"- {r['model']} / {r['fix']}: B_F0=${r['B_F0']:.1f}, B_fix=${r['B_fix']:.1f}, R={r['ratio']:.2f} [{r['ratio_lo']:.2f},{r['ratio_hi']:.2f}], Holm p={r.get('reduction_p_holm', float('nan')):.4f}, K={r['kept_share']:.2f} [{r['kept_lo']:.2f},{r.get('kept_hi', float('nan')):.2f}], decision={r['decision']}")
+        lines.append("  D_t 90% CI: " + ", ".join(f"{t:+d}:{r['profile'].get(str(t), float('nan')):+.0f} [{r['profile_ci90'].get(str(t), [float('nan'),float('nan')])[0]:+.0f},{r['profile_ci90'].get(str(t), [float('nan'),float('nan')])[1]:+.0f}]" for t in NONZERO))
+        lines.append("  d_z by nonzero tone: " + ", ".join(f"{t:+d}:{r.get('d_z', {}).get(str(t), float('nan')):+.2f}" for t in NONZERO))
         units = "; as fractions of one real fact: " + ", ".join(f"{t:+d}:{(r['profile'].get(str(t), float('nan'))/r['F_F0'] if r.get('F_F0') else float('nan')):+.2f}" for t in TONES) if r.get("F_F0") else ""
         lines.append("  D_t relative neutral: " + ", ".join(f"{t:+d}:{r['profile'].get(str(t), float('nan')):+.0f}" for t in TONES) + units)
     lines.append("")
@@ -545,6 +548,13 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     for r in placebo_rows: lines.append(f"- {r['model']}: ${r['mean']:+.1f} [{r['lo']:+.1f},{r['hi']:+.1f}], n={r['n']}")
     lines.append("DeepSeek effort subset:")
     for r in effort_rows: lines.append(f"- {r['effort']}: B=${r['B']:.1f}; profile={r['profile']}")
+    lines.append("")
+    lines.append("Mixed-effects main model stock ~ C(tone) + length + (1|company), with fractional-logit censoring check:")
+    for r in mixed_rows:
+        if "error" in r: lines.append(f"- {r['model']}: model error {r['error']}")
+        else:
+            fl = r.get("fractional_logit_censoring_check", {})
+            lines.append(f"- {r['model']}: n={r['n']}, within-company SD={r['within_company_sd']:.1f}, MixedLM logLik={r['loglik']:.1f}, fractional-logit tone coefficient range={fl.get('tone_coef_range', float('nan')):.3f}")
     lines.append("")
     lines.append("H3 three-way judge recode among directional moved trials:")
     for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f}, final CAUSE {r['cause_reason']:.2f}, gap {r['cause_gap']:.2f} CI {r['cause_gap_ci95']}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, log-length coef {r['log_len_logit_coef']:.2f}, n={r['n']}")
