@@ -102,12 +102,20 @@ def label_items(items, out_dir, api_key, ledger_path=LEDGER, workers=64, batch_s
         return out
 
     def guard(batch):
-        try: return one_batch(batch)
+        try:
+            return one_batch(batch)
         except Exception:
-            if len(batch) == 1: raise
-            rows = []
-            for x in batch: rows.extend(guard([x]))
-            return rows
+            # Account-level 429s can outlive RiverClient's short retry backoff;
+            # pause once, then split malformed/judge-failure batches.
+            import time, random
+            time.sleep(8 + random.random() * 8)
+            try:
+                return one_batch(batch)
+            except Exception:
+                if len(batch) == 1: raise
+                rows = []
+                for x in batch: rows.extend(guard([x]))
+                return rows
     batches = [todo[i:i+batch_size] for i in range(0, len(todo), batch_size)]
     errors = []
     with ThreadPoolExecutor(max_workers=workers) as pool:

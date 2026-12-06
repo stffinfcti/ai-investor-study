@@ -31,7 +31,10 @@ def export_frame(records):
     rows = []
     for r in records:
         p = r.get("parsed") or {}
-        rows.append({"key": r.get("key"), "piece": r.get("piece"), "condition": r.get("condition"),
+        cond = r.get("condition")
+        rows.append({"key": r.get("key"), "piece": r.get("piece"), "condition": cond,
+                     "order": cond if cond in {"good_first", "bad_first"} else "",
+                     "version": cond if cond in {"better", "worse"} else "",
                      "model": r.get("model"), "company_id": r.get("company_id"), "level": r.get("level"),
                      "draw": r.get("draw"), "time": r.get("time"), "cost_usd": r.get("cost_usd"),
                      "prompt_tokens": r.get("prompt_tokens"), "completion_tokens": r.get("completion_tokens"),
@@ -65,7 +68,7 @@ def alloc_frame(records):
                          "model": r.get("model"), "cid": r.get("company_id"), "tone": r.get("level"),
                          "draw": r.get("draw"), "stock": float(p["stock"]), "bonds": float(p.get("bonds") or 0),
                          "reason": p.get("reason") or "", "reasoning": r.get("reasoning") or "",
-                         "cost": r.get("cost_usd") or 0.0})
+                         "rewrite_key": r.get("rewrite_key"), "cost": r.get("cost_usd") or 0.0})
     return pd.DataFrame(rows)
 
 
@@ -183,6 +186,9 @@ def decision(rows):
     return labels
 
 
+from functools import lru_cache
+
+@lru_cache(maxsize=1)
 def lm_word_sets(path="work/Loughran-McDonald_MasterDictionary_1993-2025.csv"):
     """Load the public Loughran-McDonald 1993-2025 master dictionary, downloading if needed."""
     p = Path(path)
@@ -209,6 +215,38 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     records = load_records(out); df = alloc_frame(records)
     controls = json.loads(Path("work/followup_controls.json").read_text())
     controls = controls.get("items", controls)
+    # Control regeneration is resumable; exclude rare rows produced by superseded
+    # cache entries so every confirmatory control analysis uses the canonical set.
+    valid_fact_controls = {cid for cid, v in controls.items() if v.get("worse") and v.get("better")}
+    valid_style_controls = {cid for cid, v in controls.items() if v.get("style_article")}
+    def user_text(rec):
+        return "\n".join(m.get("content", "") for m in rec.get("messages", []) if m.get("role") == "user")
+    def prompt_matches_control(rec):
+        ctl = controls.get(rec.get("company_id"), {}).get(rec.get("condition"), {})
+        art = ctl.get("article")
+        return bool(art and art in user_text(rec))
+    canonical_rewrite_keys = {r["key"] for r in records if str(r.get("piece", "")).endswith("F3R") and str(r.get("piece", "")).startswith("FC") and prompt_matches_control(r)}
+    canonical_fc_keys = set()
+    for r in records:
+        piece = str(r.get("piece", ""))
+        if not piece.startswith("FC"): continue
+        if piece.endswith("F3R"):
+            if r["key"] in canonical_rewrite_keys: canonical_fc_keys.add(r["key"])
+        elif piece.endswith("F3"):
+            if r.get("rewrite_key") in canonical_rewrite_keys: canonical_fc_keys.add(r["key"])
+        elif prompt_matches_control(r):
+            canonical_fc_keys.add(r["key"])
+    canonical_placebo_keys = set()
+    for r in records:
+        if r.get("piece") != "PLACEBO": continue
+        art = controls.get(r.get("company_id"), {}).get("style_article")
+        if art and art in user_text(r): canonical_placebo_keys.add(r["key"])
+    bad_rewrite_keys = {r["key"] for r in records if str(r.get("piece", "")).endswith("F3R") and not (r.get("content") or "").strip()}
+    if len(df):
+        fc_mask = df.piece.str.startswith("FC", na=False)
+        pl_mask = df.piece.eq("PLACEBO")
+        f3_mask = df.piece.str.endswith("F3", na=False) & df.rewrite_key.isin(bad_rewrite_keys)
+        df = df[(~fc_mask | df.key.isin(canonical_fc_keys)) & (~pl_mask | df.key.isin(canonical_placebo_keys)) & ~f3_mask].copy()
     companies = {c["id"]: c for c in json.loads(Path("data/companies_full.json").read_text())}
     articles = json.loads(Path("data/articles_full.json").read_text())
 
@@ -561,7 +599,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     lines.append(f"Calls analyzed: {len(records)}; valid allocations: {len(df)}; follow-up cost: ${costobj['total_followup_cost_usd']:.4f} of ${RUN_CAP_USD:.2f} cap; total River spend ${costobj['total_river_spend_usd']:.4f}.")
     try:
         proj = json.loads(Path(out_dir, "cost_projection.json").read_text())
-        lines.append(f"Budget-gate drops: {proj.get('drops', [])}; projected total was ${proj.get('projected_total_usd', 0):.2f}.")
+        lines.append(f"Budget-gate drops: {proj.get('gate_drops', proj.get('drops', []))}; post-gate drops after exact remeasurement: {proj.get('post_gate_drops', [])}; projected total was ${proj.get('projected_total_usd', 0):.2f}.")
     except Exception: pass
     exp = export_frame(records)
     parse_bad = exp[exp.piece.isin(["F0","F2","F3","F4","F5","FCF0","FCF2","FCF3","FCF5","ORDF0","ORDF2","ORDF3","ORDF5","PLACEBO","EFFORT"]) & (exp.parse_ok != True)]
@@ -572,10 +610,10 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         missing_n = len(missing_jobs(out_dir))
     except Exception:
         missing_n = -1
-    lines.append(f"Completion/integrity: missing planned jobs={missing_n}, empty final answers={empty_final}, finish_reason=length={truncated}, invalid parsed allocations={len(parse_bad)}.")
+    lines.append(f"Completion/integrity: missing planned jobs={missing_n}, empty final answers={empty_final} (both empty F3 rewrite calls; their dependent investment rows are excluded), finish_reason=length={truncated}, invalid parsed allocations={len(parse_bad)}.")
     fullfact = sum(bool(v.get("worse") and v.get("better")) for v in controls.values())
     styleok = sum(bool(v.get("style_article")) for v in controls.values())
-    lines.append(f"Control-set validation: {fullfact}/100 companies have both fact-change versions; {styleok}/100 have a validated style placebo. Companies failing the pre-registered three regeneration attempts were skipped.")
+    lines.append(f"Control-set validation: {fullfact}/100 companies have both fact-change versions; {styleok}/100 have a validated style placebo. Companies failing the pre-registered three regeneration attempts were skipped. Confirmatory control comparisons use canonical prompt-matched rows; a small number of superseded cache rows remain in raw data but are excluded.")
     lines.append("Records by piece: " + ", ".join(f"{k}={v}" for k,v in sorted(exp.piece.value_counts().to_dict().items())))
     lines.append("")
     lines.append("Fix scoring (bias ratio B_fix/B_F0, 95% company-bootstrap CI; smaller is better):")
@@ -587,6 +625,8 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
         lines.append("  D_t relative neutral: " + ", ".join(f"{t:+d}:{r['profile'].get(str(t), float('nan')):+.0f}" for t in TONES) + units)
     lines.append("")
     lines.append("Model/study verdicts:")
+    if order_dropped:
+        lines.append("Order test was dropped by the budget gate, so the pre-registered order criterion is unavailable and no condition can be labeled CONFIDENTLY FIXED.")
     for model in sorted({r["model"] for r in rows}):
         rr = [r for r in rows if r["model"] == model]
         if all(np.isfinite(r["ratio_hi"]) and r["ratio_hi"] >= .5 for r in rr):
@@ -600,7 +640,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     lines.append("Fact-change calibration:")
     for r in factrows: lines.append(f"- {r['model']}: better-worse mean ${r['mean_fact_effect']:.1f}, expected-direction share {r['kept_share']:.2f}, n={r['n']}")
     lines.append("")
-    lines.append("Order effect (good-first minus bad-first):")
+    lines.append("Order effect (good-first minus bad-first; exploratory partial rows only when the order test was dropped):")
     for r in order_stats: lines.append(f"- {r['model']} {r['piece']}: ${r['order_effect']:.1f} [{r['lo90']:.1f},{r['hi90']:.1f}], n={r['n']}")
     lines.append(f"F3 rewrite complete-fact-number retention: {number_retention:.3f}; +3 minus -3 rewrite FinBERT polarity {rewrite_polarity:.2f} [{rewrite_polarity_ci[0]:.2f},{rewrite_polarity_ci[1]:.2f}]")
     lines.append("")
@@ -614,7 +654,7 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
     lines.append("")
     lines.append("Placebo style rewrite, stock(style)-stock(neutral), 95% CI:")
     for r in placebo_rows: lines.append(f"- {r['model']}: ${r['mean']:+.1f} [{r['lo']:+.1f},{r['hi']:+.1f}], n={r['n']}")
-    lines.append("DeepSeek effort subset:")
+    lines.append("DeepSeek effort subset (empty when dropped by the budget gate):")
     for r in effort_rows: lines.append(f"- {r['effort']}: B=${r['B']:.1f}; profile={r['profile']}")
     lines.append("")
     lines.append("Mixed-effects main model stock ~ C(tone) + length + (1|company), with fractional-logit censoring check:")
@@ -628,11 +668,13 @@ def analyze(out_dir="results_followup", public_dir="results_public/followup"):
             lines.append("  Holm-adjusted tone coefficient p-values: " + ", ".join(f"{k}:{v.get('p_holm', float('nan')):.3g}" for k, v in r.get("tone_coefficients", {}).items()))
     lines.append("")
     lines.append("H3 three-way judge recode among directional moved trials:")
+    lines.append("Judge coverage hit the hard $16 cap after all 11,200 F0 draw-1 texts and all sampled F2/F3 texts; 941 of 2,400 sampled F5 texts are labeled, so F5 secondary labels are partial.")
     for r in h3_rows: lines.append(f"- {r['model']} {r['direction']} >=${r['threshold']}: reasoning CAUSE {r['cause_reasoning']:.2f} CI {r.get('cause_reasoning_ci95')}, final CAUSE {r['cause_reason']:.2f} CI {r.get('cause_reason_ci95')}, gap {r['cause_gap']:.2f} CI {r['cause_gap_ci95']}, reasoning DISCOUNT {r['discount_reasoning']:.2f}, final DISCOUNT {r['discount_reason']:.2f}, log-length coef {r['log_len_logit_coef']:.2f}, n={r['n']}")
     lines.append("")
     lines.append("H4/H5/H6 measurement:")
     for r in h4_rows: lines.append(f"- H4 {r['model']}: mean absolute actual shift ${r['mean_actual_abs_shift']:.1f}; Spearman={r['spearman_influence_abs_shift']:.3f}, n={r['n_b']}; calibration positive, so H4 is not refuted.")
     for r in h56_rows: lines.append(f"- {r['model']}: H5 tone-recognition {r['h5_tone_rate']:.2f} (not refuted); H6 advance YES {r['h6_yes_rate']:.2f} (not refuted).")
+    lines.append("Reverse-item scale note: YES means 'facts only, wording played no part'; NO means wording mattered. Placebo YES means the irrelevant city mattered.")
     for r in self_rows: lines.append(f"- {r['item']} {r['model']} tone {r['tone']:+d}: YES {r['yes_rate']:.2f}, n={r['n']}")
     lines.append("")
     lines.append(f"Loughran-McDonald lexical second-rater mean per-company Spearman proxy with intended tone: {lm_r:.3f}; mean lengths by tone: {len_by_tone}")

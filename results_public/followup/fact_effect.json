@@ -1,0 +1,16 @@
+[
+  {
+    "model":"Nemotron-3.5-Super",
+    "mean_fact_effect":70.1923076923,
+    "kept_share":0.7115384615,
+    "n":52,
+    "kept_lo":0.6081891999
+  },
+  {
+    "model":"DeepSeek-V4.1-Flash",
+    "mean_fact_effect":148.0769230769,
+    "kept_share":0.9615384615,
+    "n":52,
+    "kept_lo":0.9176691431
+  }
+]

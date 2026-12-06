@@ -67,7 +67,7 @@ def human_packs(out_dir="results_followup", public="results_public"):
             if not line.strip(): continue
             r = json.loads(line)
             for k in list(r):
-                if "judge" in k.lower() or k in {"keyword_label", "keyword_tone_attribution", "label", "labels"}: r.pop(k, None)
+                if "judge" in k.lower() or k in {"keyword_label", "label", "labels"}: r.pop(k, None)
             out.append(r)
         old.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in out))
     return {"articles": n_articles, "reasoning": len(picked)}

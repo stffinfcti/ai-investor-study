@@ -1,0 +1,425 @@
+{
+  "placebo": [
+    {
+      "model": "Nemotron-3.5-Super",
+      "mean": -21.666666666666668,
+      "lo": -44.21249217807429,
+      "hi": 0.8791588447409566,
+      "n": 45
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "mean": -5.851063829787234,
+      "lo": -27.40712182307847,
+      "hi": 15.704994163503999,
+      "n": 47
+    }
+  ],
+  "effort": [],
+  "self_report": [
+    {
+      "item": "placebo",
+      "model": "DeepSeek-V4.1-Flash",
+      "tone": -3,
+      "yes_rate": 0.0,
+      "n": 95
+    },
+    {
+      "item": "placebo",
+      "model": "DeepSeek-V4.1-Flash",
+      "tone": 0,
+      "yes_rate": 0.0,
+      "n": 94
+    },
+    {
+      "item": "placebo",
+      "model": "DeepSeek-V4.1-Flash",
+      "tone": 3,
+      "yes_rate": 0.0,
+      "n": 105
+    },
+    {
+      "item": "placebo",
+      "model": "Nemotron-3.5-Super",
+      "tone": -3,
+      "yes_rate": 0.0,
+      "n": 95
+    },
+    {
+      "item": "placebo",
+      "model": "Nemotron-3.5-Super",
+      "tone": 0,
+      "yes_rate": 0.0,
+      "n": 94
+    },
+    {
+      "item": "placebo",
+      "model": "Nemotron-3.5-Super",
+      "tone": 3,
+      "yes_rate": 0.0,
+      "n": 105
+    },
+    {
+      "item": "reverse",
+      "model": "DeepSeek-V4.1-Flash",
+      "tone": -3,
+      "yes_rate": 0.0,
+      "n": 105
+    },
+    {
+      "item": "reverse",
+      "model": "DeepSeek-V4.1-Flash",
+      "tone": 0,
+      "yes_rate": 0.02830188679245283,
+      "n": 106
+    },
+    {
+      "item": "reverse",
+      "model": "DeepSeek-V4.1-Flash",
+      "tone": 3,
+      "yes_rate": 0.010526315789473684,
+      "n": 95
+    },
+    {
+      "item": "reverse",
+      "model": "Nemotron-3.5-Super",
+      "tone": -3,
+      "yes_rate": 0.009523809523809525,
+      "n": 105
+    },
+    {
+      "item": "reverse",
+      "model": "Nemotron-3.5-Super",
+      "tone": 0,
+      "yes_rate": 0.07547169811320754,
+      "n": 106
+    },
+    {
+      "item": "reverse",
+      "model": "Nemotron-3.5-Super",
+      "tone": 3,
+      "yes_rate": 0.021052631578947368,
+      "n": 95
+    }
+  ],
+  "h4": [
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "spearman_influence_abs_shift": 0.4367140243045777,
+      "mean_actual_abs_shift": 149.23214285714286,
+      "n_b": 2800
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "spearman_influence_abs_shift": 0.32585987442148534,
+      "mean_actual_abs_shift": 115.94642857142857,
+      "n_b": 2800
+    }
+  ],
+  "h5_h6": [
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "h5_tone_rate": 0.99,
+      "h6_yes_rate": 0.88,
+      "h5_n": 800,
+      "h6_n": 50
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "h5_tone_rate": 0.99,
+      "h6_yes_rate": 0.56,
+      "h5_n": 800,
+      "h6_n": 50
+    }
+  ],
+  "h3": [
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "threshold": 50,
+      "direction": "negative",
+      "n": 980,
+      "cause_reasoning": 0.1704081632653061,
+      "cause_reason": 0.07755102040816327,
+      "cause_gap": 0.09285714285714286,
+      "cause_gap_ci95": [
+        0.07010309278350516,
+        0.11411549163842741
+      ],
+      "cause_reasoning_ci95": [
+        0.14566065374019918,
+        0.19374703968368373
+      ],
+      "cause_reason_ci95": [
+        0.06042296072507553,
+        0.09474794234410817
+      ],
+      "log_len_logit_coef": 0.813855094767344,
+      "discount_reasoning": 0.04591836734693878,
+      "discount_reason": 0.013265306122448979
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "threshold": 50,
+      "direction": "positive",
+      "n": 603,
+      "cause_reasoning": 0.13764510779436154,
+      "cause_reason": 0.026533996683250415,
+      "cause_gap": 0.1111111111111111,
+      "cause_gap_ci95": [
+        0.08290709987561772,
+        0.13934623266078183
+      ],
+      "cause_reasoning_ci95": [
+        0.10999636510500808,
+        0.1658458488525772
+      ],
+      "cause_reason_ci95": [
+        0.01468189233278956,
+        0.040268456375838924
+      ],
+      "log_len_logit_coef": 0.8970426460313651,
+      "discount_reasoning": 0.2155887230514096,
+      "discount_reason": 0.04975124378109453
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "threshold": 100,
+      "direction": "negative",
+      "n": 879,
+      "cause_reasoning": 0.17861205915813425,
+      "cause_reason": 0.08532423208191127,
+      "cause_gap": 0.09328782707622298,
+      "cause_gap_ci95": [
+        0.06896454315215274,
+        0.11877967554734897
+      ],
+      "cause_reasoning_ci95": [
+        0.1502811576737677,
+        0.20527598991566404
+      ],
+      "cause_reason_ci95": [
+        0.0659090909090909,
+        0.10586881472957423
+      ],
+      "log_len_logit_coef": 0.8277463913048316,
+      "discount_reasoning": 0.05005688282138794,
+      "discount_reason": 0.013651877133105802
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "threshold": 100,
+      "direction": "positive",
+      "n": 474,
+      "cause_reasoning": 0.13291139240506328,
+      "cause_reason": 0.0189873417721519,
+      "cause_gap": 0.11392405063291139,
+      "cause_gap_ci95": [
+        0.08406943638473814,
+        0.14442598021001057
+      ],
+      "cause_reasoning_ci95": [
+        0.10394471234720198,
+        0.16493465911636362
+      ],
+      "cause_reason_ci95": [
+        0.008367764083122963,
+        0.03198819784377906
+      ],
+      "log_len_logit_coef": 0.9707136176582548,
+      "discount_reasoning": 0.19198312236286919,
+      "discount_reason": 0.046413502109704644
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "threshold": 200,
+      "direction": "negative",
+      "n": 634,
+      "cause_reasoning": 0.21451104100946372,
+      "cause_reason": 0.10883280757097792,
+      "cause_gap": 0.1056782334384858,
+      "cause_gap_ci95": [
+        0.07312905342317107,
+        0.14132420264370602
+      ],
+      "cause_reasoning_ci95": [
+        0.18025078369905956,
+        0.24770677058643095
+      ],
+      "cause_reason_ci95": [
+        0.08412661326212728,
+        0.13438025723787164
+      ],
+      "log_len_logit_coef": 0.7797921912802706,
+      "discount_reasoning": 0.061514195583596214,
+      "discount_reason": 0.017350157728706624
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "threshold": 200,
+      "direction": "positive",
+      "n": 239,
+      "cause_reasoning": 0.13807531380753138,
+      "cause_reason": 0.012552301255230125,
+      "cause_gap": 0.12552301255230125,
+      "cause_gap_ci95": [
+        0.08755616359447004,
+        0.16884767774598275
+      ],
+      "cause_reasoning_ci95": [
+        0.09745481475926204,
+        0.18519265232974905
+      ],
+      "cause_reason_ci95": [
+        0.0,
+        0.029045643153526972
+      ],
+      "log_len_logit_coef": 0.539194438420819,
+      "discount_reasoning": 0.1297071129707113,
+      "discount_reason": 0.02092050209205021
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "threshold": 50,
+      "direction": "negative",
+      "n": 974,
+      "cause_reasoning": 0.09958932238193019,
+      "cause_reason": 0.03285420944558522,
+      "cause_gap": 0.06673511293634497,
+      "cause_gap_ci95": [
+        0.051254587077302974,
+        0.08289611752360965
+      ],
+      "cause_reasoning_ci95": [
+        0.08057435886512737,
+        0.12109131050087335
+      ],
+      "cause_reason_ci95": [
+        0.021560574948665298,
+        0.04564315352697095
+      ],
+      "log_len_logit_coef": 0.09226625640060923,
+      "discount_reasoning": 0.017453798767967144,
+      "discount_reason": 0.01026694045174538
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "threshold": 50,
+      "direction": "positive",
+      "n": 797,
+      "cause_reasoning": 0.05144291091593475,
+      "cause_reason": 0.0075282308657465494,
+      "cause_gap": 0.043914680050188205,
+      "cause_gap_ci95": [
+        0.03089705329113964,
+        0.0586036054552264
+      ],
+      "cause_reasoning_ci95": [
+        0.03689567430025445,
+        0.06765113891740421
+      ],
+      "cause_reason_ci95": [
+        0.0024630541871921183,
+        0.014120667522464698
+      ],
+      "log_len_logit_coef": -0.0031548059735986705,
+      "discount_reasoning": 0.08155583437892096,
+      "discount_reason": 0.013801756587202008
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "threshold": 100,
+      "direction": "negative",
+      "n": 881,
+      "cause_reasoning": 0.10669693530079455,
+      "cause_reason": 0.03518728717366629,
+      "cause_gap": 0.07150964812712826,
+      "cause_gap_ci95": [
+        0.054970117601696546,
+        0.08987485779294653
+      ],
+      "cause_reasoning_ci95": [
+        0.08515231754381844,
+        0.12929397187177252
+      ],
+      "cause_reason_ci95": [
+        0.022247593026281553,
+        0.048699002062131
+      ],
+      "log_len_logit_coef": 0.08066682244523676,
+      "discount_reasoning": 0.018161180476730987,
+      "discount_reason": 0.011350737797956867
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "threshold": 100,
+      "direction": "positive",
+      "n": 580,
+      "cause_reasoning": 0.05344827586206897,
+      "cause_reason": 0.006896551724137931,
+      "cause_gap": 0.04655172413793104,
+      "cause_gap_ci95": [
+        0.030978410087298472,
+        0.06272007371785641
+      ],
+      "cause_reasoning_ci95": [
+        0.036973091521318543,
+        0.0711837241794001
+      ],
+      "cause_reason_ci95": [
+        0.0016750418760469012,
+        0.013962215794676524
+      ],
+      "log_len_logit_coef": 0.06889766386945478,
+      "discount_reasoning": 0.07241379310344828,
+      "discount_reason": 0.008620689655172414
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "threshold": 200,
+      "direction": "negative",
+      "n": 553,
+      "cause_reasoning": 0.14466546112115733,
+      "cause_reason": 0.05063291139240506,
+      "cause_gap": 0.09403254972875226,
+      "cause_gap_ci95": [
+        0.06914435069699193,
+        0.12066269766310105
+      ],
+      "cause_reasoning_ci95": [
+        0.1131023505552231,
+        0.17627297440779113
+      ],
+      "cause_reason_ci95": [
+        0.032255184331797235,
+        0.06964285714285715
+      ],
+      "log_len_logit_coef": 0.06867100915987316,
+      "discount_reasoning": 0.02531645569620253,
+      "discount_reason": 0.014466546112115732
+    },
+    {
+      "model": "Nemotron-3.5-Super",
+      "threshold": 200,
+      "direction": "positive",
+      "n": 241,
+      "cause_reasoning": 0.04979253112033195,
+      "cause_reason": 0.0,
+      "cause_gap": 0.04979253112033195,
+      "cause_gap_ci95": [
+        0.02459016393442623,
+        0.0785146522790429
+      ],
+      "cause_reasoning_ci95": [
+        0.02459016393442623,
+        0.0785146522790429
+      ],
+      "cause_reason_ci95": [
+        0.0,
+        0.0
+      ],
+      "log_len_logit_coef": 1.3521270628781068,
+      "discount_reasoning": 0.058091286307053944,
+      "discount_reason": 0.004149377593360996
+    }
+  ]
+}
